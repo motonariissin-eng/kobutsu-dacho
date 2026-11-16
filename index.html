@@ -2442,23 +2442,35 @@ function pushFlagsToGAS(recs) {
   return new Promise(resolve => {
     if (!recs.length) { resolve({ ok: 0, ng: 0 }); return; }
     let idx = 0, ok = 0, ng = 0, active = 0, finished = false;
+    const failed = []; // 失敗した記録の番号（例：払出-123）。画面に出して確認できるようにする
     const CONC = 3;
+    // ★POST方式で送る：GET方式（URLにデータを入れる）は、備考が長い記録だとURLが長すぎてGASに届かず失敗していたため。
+    //   GAS側doPostの { action:'save', record:{...} } は uid が既存なら上書きする（GETのsaveと同じ動き）。
     function sendOne(rec, attempt) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20000);
-      return fetch(GAS + '?action=save&data=' + encodeURIComponent(JSON.stringify(rec)), { signal: controller.signal })
+      const timer = setTimeout(() => controller.abort(), 30000);
+      return fetch(GAS, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'save', record: rec })
+      })
         .then(r => r.json())
         .then(res => { clearTimeout(timer); if (!(res && res.status === 'ok')) throw new Error('GAS応答NG'); })
         .catch(err => { clearTimeout(timer); if (attempt < 1) return sendOne(rec, attempt + 1); throw err; });
     }
     function next() {
       if (idx >= recs.length) {
-        if (active === 0 && !finished) { finished = true; showLoad(false); resolve({ ok, ng }); }
+        if (active === 0 && !finished) { finished = true; showLoad(false); resolve({ ok, ng, failed }); }
         return;
       }
       const rec = recs[idx++];
       active++;
-      sendOne(rec, 0).then(() => { ok++; }).catch(() => { ng++; }).finally(() => {
+      sendOne(rec, 0).then(() => { ok++; }).catch(err => {
+        ng++;
+        failed.push((isOutKubun(rec.kubun) ? '払出-' : '受入-') + (rec.id || '?'));
+        console.error('出力済み記録のGAS保存に失敗:', rec.uid, err);
+      }).finally(() => {
         active--;
         showLoad(true, 'GASへ出力済み記録を保存中... (' + (ok + ng) + '/' + recs.length + ')');
         next();
@@ -2470,7 +2482,8 @@ function pushFlagsToGAS(recs) {
 }
 function reportFlagPush(r) {
   if (r.ng > 0) {
-    toast('CSVは出力済みですが、出力済み記録のGAS保存に' + r.ng + '件失敗しました（通信環境を確認し、「ローカル全件をGASに上書き送信」で反映してください）', 'err');
+    const ids = (r.failed && r.failed.length) ? '［' + r.failed.join('、') + '］' : '';
+    toast('CSVは出力済みですが、出力済み記録のGAS保存に' + r.ng + '件失敗しました' + ids + '（通信環境を確認し、「ローカル全件をGASに上書き送信」で反映してください）', 'err');
   } else if (r.ok > 0) {
     toast('出力済み記録をGASにも保存しました（' + r.ok + '件）', 'ok');
   }
