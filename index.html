@@ -1824,11 +1824,10 @@ document.addEventListener('DOMContentLoaded', function() {
   buildPlatformFeeButtons();
   toggleInCustomFields();
 
-  // 前回「仕入登録用」「売上登録用」CSVを出力した最終日の翌日を、期間（開始）の初期値にする
-  const lastPurchase = localStorage.getItem('kobutu_purchase_last_export_to');
-  if (lastPurchase) document.getElementById('purchase-from').value = addDaysISO(lastPurchase, 1);
-  const lastSales = localStorage.getItem('kobutu_sales_last_export_to');
-  if (lastSales) document.getElementById('sales-from').value = addDaysISO(lastSales, 1);
+  // ★変更：期間（開始）の自動セットは廃止。
+  //   出力済みの記録には[売上仕訳済][仕入仕訳済]タグが付き、二重出力は防がれているため不要。
+  //   むしろ「前回の最終日の翌日」を開始日にすると、前回出力日と同じ日付・それ以前の日付で
+  //   後から登録した売却/仕入が抽出されなくなっていた。
 });
 
 // ===== フォームクリア =====
@@ -2522,15 +2521,46 @@ function filterSalesJournalTargets(all) {
   return all
     .filter(d => isOutKubun(d.kubun) && salesAmount(d) > 0)
     .filter(d => !parseMemoTag(d.memo, '売上仕訳済'))
-    .filter(d => (!from || d.date >= from) && (!to || d.date <= to))
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+    .filter(d => (!from || dateKey(d) >= from) && (!to || dateKey(d) <= to))
+    .sort((a, b) => (dateKey(a) < dateKey(b) ? -1 : 1));
 }
 function getSalesJournalTargets() { return filterSalesJournalTargets(load()); }
+
+// 日付比較用：「2026-11-20T00:00:00.000Z」のような形式でも先頭10文字(YYYY-MM-DD)で比較する。
+// 文字列のまま <= で比較すると、時刻付きの日付は「終了日」より大きい扱いになり漏れるため。
+function dateKey(d) { return String(d && d.date != null ? d.date : '').slice(0, 10); }
+
+// 払出のうち、売上CSVの対象から外れている記録とその理由を表示する（「出力済み」は件数のみ）。
+function salesExcludedHtml() {
+  const from = v('sales-from');
+  const to = v('sales-to');
+  const lines = [];
+  let doneCount = 0;
+  load().filter(d => isOutKubun(d.kubun)).forEach(d => {
+    if (parseMemoTag(d.memo, '売上仕訳済')) { doneCount++; return; }
+    const why = [];
+    if (salesAmount(d) <= 0) why.push('売上金額が0円（合計金額・本体金額とも未入力）');
+    const dk = dateKey(d);
+    if (from && dk < from) why.push('取引日が期間（開始）より前');
+    if (to && dk > to) why.push('取引日が期間（終了）より後');
+    if (why.length) {
+      const f = parseFeature(d.feature);
+      lines.push('払出-' + (d.id || '') + '　' + (d.date || '日付なし') + '　' + [f.maker, f.model].filter(Boolean).join(' ') + '　→ ' + why.join('／'));
+    }
+  });
+  let html = '<p style="font-size:12px;color:var(--text2);margin-top:10px">出力済み（売上仕訳済）：' + doneCount + '件</p>';
+  if (lines.length) {
+    html += '<div style="font-size:12px;color:var(--accent);margin-top:6px"><b>対象から外れている払出（未出力）：' + lines.length + '件</b><br>' +
+      lines.slice(0, 30).map(s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>') +
+      (lines.length > 30 ? '<br>…他' + (lines.length - 30) + '件' : '') + '</div>';
+  }
+  return html;
+}
 
 function previewSalesJournal() {
   const data = getSalesJournalTargets();
   const wrap = document.getElementById('sales-journal-preview');
-  if (!data.length) { wrap.innerHTML = '<p style="font-size:12px;color:var(--text2)">対象データがありません</p>'; return; }
+  if (!data.length) { wrap.innerHTML = '<p style="font-size:12px;color:var(--text2)">対象データがありません</p>' + salesExcludedHtml(); return; }
 
   let sumSales = 0, sumFee = 0, sumShip = 0;
   const rows = data.map(d => {
@@ -2571,7 +2601,7 @@ function previewSalesJournal() {
         <td style="padding:4px 8px;text-align:right">¥${(sumSales - sumFee - sumShip).toLocaleString()}</td>
       </tr></tfoot>
     </table>
-    </div>`;
+    </div>` + salesExcludedHtml();
 }
 
 // freeeの「他社会計ソフトインポート」は日付が YYYY/MM/DD（スラッシュ区切り）である必要がある
@@ -2634,8 +2664,8 @@ function filterPurchaseJournalTargets(all) {
   return all
     .filter(d => isInKubun(d.kubun) && (parseInt(d.price) || 0) > 0)
     .filter(d => !parseMemoTag(d.memo, '仕入仕訳済'))
-    .filter(d => (!from || d.date >= from) && (!to || d.date <= to))
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+    .filter(d => (!from || dateKey(d) >= from) && (!to || dateKey(d) <= to))
+    .sort((a, b) => (dateKey(a) < dateKey(b) ? -1 : 1));
 }
 function getPurchaseJournalTargets() { return filterPurchaseJournalTargets(load()); }
 
