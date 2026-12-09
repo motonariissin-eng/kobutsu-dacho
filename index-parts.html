@@ -802,48 +802,57 @@ function submitOutCore() {
     const idx = all.findIndex(r => String(r.uid) === String(editUID));
     if (idx < 0) { toast('編集対象が見つかりません', 'err'); return; }
 
+    gasPending++; // 確認中の二重送信を防ぐ
+    showLoad(true, 'GASの最新状態を確認中...');
+    mergeLatestTags([rec]).then(function() {
+      gasPending--;
     gasPost(rec, function(res) {
-      if (res.status !== 'ok') {
-        toast('GASへの反映に失敗しました（ローカルは未変更）: ' + (res.message||'不明'), 'err');
-        return;
-      }
-
-      // 紐付け先が変わった場合、旧・新の受入レコードの売済フラグを調整し、GASにも反映する
-      const oldLinked = existing.linkedInId;
-      let oldInRec = null, newInRec = null;
-      if (oldLinked && String(oldLinked) !== String(linkedInId)) {
-        const oi = all.findIndex(r => String(r.id) === String(oldLinked) && isInKubun(r.kubun));
-        if (oi >= 0) { all[oi].sold = false; oldInRec = all[oi]; }
-      }
-      if (linkedInId) {
-        const ni = all.findIndex(r => String(r.id) === String(linkedInId) && isInKubun(r.kubun));
-        if (ni >= 0) { all[ni].sold = true; newInRec = all[ni]; }
-      }
-
-      function finishOutEdit() {
-        all[idx] = rec;
-        save(all);
-        updateNextIds(); updateHeaderCount();
-        toast('払出 ' + nextOut + ' を更新しました', 'ok');
-        editMode = null; editUID = null;
-        clearOut();
-      }
-
-      const inUpdates = [oldInRec, newInRec].filter(Boolean);
-      if (!inUpdates.length) { finishOutEdit(); return; }
-
-      let remaining = inUpdates.length;
-      let hadError = false;
-      inUpdates.forEach(function(inRec) {
-        gasPost(inRec, function(inRes) {
-          if (inRes.status !== 'ok') hadError = true;
-          remaining--;
-          if (remaining === 0) {
-            if (hadError) toast('払出は更新しましたが、受入の売済フラグのGAS反映に失敗しました', 'err');
-            finishOutEdit();
-          }
+        if (res.status !== 'ok') {
+          toast('GASへの反映に失敗しました（ローカルは未変更）: ' + (res.message||'不明'), 'err');
+          return;
+        }
+  
+        // 紐付け先が変わった場合、旧・新の受入レコードの売済フラグを調整し、GASにも反映する
+        const oldLinked = existing.linkedInId;
+        let oldInRec = null, newInRec = null;
+        if (oldLinked && String(oldLinked) !== String(linkedInId)) {
+          const oi = all.findIndex(r => String(r.id) === String(oldLinked) && isInKubun(r.kubun));
+          if (oi >= 0) { all[oi].sold = false; oldInRec = all[oi]; }
+        }
+        if (linkedInId) {
+          const ni = all.findIndex(r => String(r.id) === String(linkedInId) && isInKubun(r.kubun));
+          if (ni >= 0) { all[ni].sold = true; newInRec = all[ni]; }
+        }
+  
+        function finishOutEdit() {
+          all[idx] = rec;
+          save(all);
+          updateNextIds(); updateHeaderCount();
+          toast('払出 ' + nextOut + ' を更新しました', 'ok');
+          editMode = null; editUID = null;
+          clearOut();
+        }
+  
+        const inUpdates = [oldInRec, newInRec].filter(Boolean);
+        if (!inUpdates.length) { finishOutEdit(); return; }
+  
+        let remaining = inUpdates.length;
+        let hadError = false;
+        inUpdates.forEach(function(inRec) {
+          gasPost(inRec, function(inRes) {
+            if (inRes.status !== 'ok') hadError = true;
+            remaining--;
+            if (remaining === 0) {
+              if (hadError) toast('払出は更新しましたが、受入の売済フラグのGAS反映に失敗しました', 'err');
+              finishOutEdit();
+            }
+          });
         });
       });
+    }, function() {
+      gasPending--;
+      showLoad(false);
+      toast('GASの最新状態が確認できないため、保存を中止しました', 'err');
     });
     return;
   }
@@ -2290,7 +2299,35 @@ function downloadCSV(header, rows, filename) {
 // フラグはmemoタグとしてレコードに付く。ローカルだけに付けると、データ破損→「GASから全件取得」で
 // ローカルを作り直した際にフラグが失われ、過去分が再び出力対象に出てしまう。
 // そのため出力のたびに、フラグを付けたレコードをGAS（action=save＝uidで上書き）へ送って残す。
+// ===== 保存前にGASの最新の「出金済」等の印を取り込む =====
+// 統合出金消込ツールの印はGAS側にだけ書かれるため、ローカルの古い内容でそのまま上書きすると印が消える。
+function mergeLatestTags(recs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  return fetch(GAS, { signal: controller.signal })
+    .then(r => r.json())
+    .then(res => {
+      if (!res || !Array.isArray(res.entries)) throw new Error('GASの応答が不正です');
+      mergePayoutTagsFromGAS(recs, res.entries);
+    })
+    .finally(() => clearTimeout(timer));
+}
+
 function pushFlagsToGAS(recs) {
+  showLoad(true, 'GASの最新状態を確認中...');
+  return mergeLatestTags(recs).then(() => {
+    const all = load();
+    recs.forEach(rec => { const l = all.find(r => String(r.uid) === String(rec.uid)); if (l) l.memo = rec.memo; });
+    save(all);
+    return sendFlags(recs);
+  }).catch(err => {
+    // 最新状態が確認できない時は送らない（出金済の印を消さないため）
+    console.error('GAS保存を中止:', err);
+    showLoad(false);
+    return { ok: 0, ng: recs.length };
+  });
+}
+function sendFlags(recs) {
   return new Promise(resolve => {
     if (!recs.length) { resolve({ ok: 0, ng: 0 }); return; }
     let idx = 0, ok = 0, ng = 0, active = 0, finished = false;
