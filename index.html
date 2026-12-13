@@ -16,6 +16,7 @@
     --danger: #c03030;
     --in-badge: #1a5a9a;
     --out-badge: #9a2020;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', sans-serif; background: var(--bg); color: var(--text); font-size: 14px; min-height: 100vh; }
@@ -1846,6 +1847,14 @@ document.addEventListener('DOMContentLoaded', function() {
   //   出力済みの記録には[売上仕訳済][仕入仕訳済]タグが付き、二重出力は防がれているため不要。
   //   むしろ「前回の最終日の翌日」を開始日にすると、前回出力日と同じ日付・それ以前の日付で
   //   後から登録した売却/仕入が抽出されなくなっていた。
+});
+
+// ===== 日付欄はクリックするとカレンダーを開く（日本語入力がオンでも選べるように） =====
+document.addEventListener('click', function(e) {
+  const el = e.target;
+  if (el.tagName === 'INPUT' && el.type === 'date' && el.showPicker) {
+    try { el.showPicker(); } catch (err) {}
+  }
 });
 
 // ===== フォームクリア =====
