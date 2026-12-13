@@ -558,7 +558,14 @@ const GAS = 'https://script.google.com/macros/s/AKfycbx0im_SDcqNpUAGqYUqJ9Y4c-aH
 const LS = 'kobutu_v2';
 
 // ===== ローカルストレージ =====
-function load() { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch(e) { return []; } }
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(LS) || '[]');
+    // 取引日は読み込み時に必ず YYYY-MM-DD（日本の日付）に揃える
+    d.forEach(r => { if (r && r.date) r.date = normalizeDateStr(r.date); });
+    return d;
+  } catch(e) { return []; }
+}
 function save(d) {
   try {
     localStorage.setItem(LS, JSON.stringify(d));
@@ -1883,21 +1890,25 @@ function clearOut() {
   document.querySelector('#t-out .btn-primary').textContent = 'GASに保存';
 }
 
-function todayISO() { return new Date().toISOString().slice(0,10); }
+// toISOString()はUTCになり、日本では朝9時まで前日の日付になるため、端末の日付で組み立てる
+function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function todayISO() { return ymd(new Date()); }
 function addDaysISO(iso, days) {
   const d = new Date(iso + 'T00:00:00');
   d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0,10);
+  return ymd(d);
 }
 
-// GAS側のDate型セルがJSON化される際に "YYYY-MM-DDT00:00:00.000Z" 形式になることがあるため、
-// 取引日(date)欄をプレーンな "YYYY-MM-DD" に正規化する。
-// 時刻部分がちょうど UTC 0時の場合のみ安全にスライス変換できる（タイムゾーンによる日付ずれが起きない）。
-// それ以外の時刻が入っている場合は自動変換すると日付がずれる恐れがあるため、変換しない。
+// GAS側のDate型セルはJSONではUTCの日時になる（日本の12/13 0時 → "12-12T15:00:00.000Z"）。
+// そのままだと日付欄が空になるため、日本時間の "YYYY-MM-DD" に直す。
 function normalizeDateStr(s) {
   if (typeof s !== 'string') return s;
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})T00:00:00\.000Z$/);
-  return m ? m[1] : s;
+  if (/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(s)) {
+    const t = Date.parse(s);
+    return isNaN(t) ? s : new Date(t + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+  const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  return m ? m[1] + '-' + m[2].padStart(2,'0') + '-' + m[3].padStart(2,'0') : s;
 }
 function setToday() {
   document.getElementById('in-date').value = todayISO();
