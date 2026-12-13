@@ -543,8 +543,7 @@ function revertPayout(){
       rec.memo = setMemoTag(rec.memo, '出金方法', null);
       rec.memo = setMemoTag(rec.memo, '消込先', null);
       rec.memo = setMemoTag(rec.memo, '残高', null);
-      const url = (p.source === 'bike' ? GAS_BIKE : GAS_PARTS) + '?action=save&data=' + encodeURIComponent(JSON.stringify(rec));
-      writebacks.push(fetch(url).then(r=>r.json()));
+      writebacks.push(saveRecordToGAS(p.source, rec).then(txt => JSON.parse(txt)));
     }
   });
   saveDocs(docsAll);
@@ -843,8 +842,7 @@ function exportPayoutJournalCSV(){
         rec.memo = setMemoTag(rec.memo, '出金日', payoutDate);
         rec.memo = setMemoTag(rec.memo, '出金方法', '銀行');
       }
-      const url = (p.source === 'bike' ? GAS_BIKE : GAS_PARTS) + '?action=save&data=' + encodeURIComponent(JSON.stringify(rec));
-      writebacks.push({ p, url, expect });
+      writebacks.push({ p, rec, expect });
     }
   });
   saveDocs(docsAll);
@@ -855,7 +853,7 @@ function exportPayoutJournalCSV(){
 
   writeBackAndVerify(writebacks).then(results => {
     showLoad(false);
-    const bad = results.filter(r => r.resp !== 'ok' || r.verified === false);
+    const bad = results.filter(r => r.verified === false || (r.verified === null && r.resp !== 'ok'));
     const csvNote = noCsv ? '（CSVは出力していません）' : '（CSVを出力しました）';
     const box = document.getElementById('payout-msg');
     if (bad.length){
@@ -877,6 +875,21 @@ function exportPayoutJournalCSV(){
 function escHtml(s){
   return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
+// 台帳へ1件保存して、応答の本文を返す。通信に失敗したら1回だけ送り直す（uidで上書きするので二重にはならない）。
+// バイク台帳はPOSTで送る：URLにデータを入れる方式だと、備考が長い記録はURLが長すぎて届かないため（index.htmlと同じ方式）。
+// 小物台帳は、GAS側がPOSTの1件保存に対応しているか未確認なので、これまでの方式のまま。
+async function saveRecordToGAS(source, rec){
+  const send = () => source === 'bike'
+    ? fetch(GAS_BIKE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'save', record: rec }) })
+    : fetch(GAS_PARTS + '?action=save&data=' + encodeURIComponent(JSON.stringify(rec)));
+  try {
+    return await (await send()).text();
+  } catch (e) {
+    await new Promise(resolve => setTimeout(resolve, 800));
+    return await (await send()).text();
+  }
+}
+
 // 台帳へ1件ずつ順番に保存し、保存後に台帳を読み直して印が付いているか確かめる。
 // 戻り値：案件ごとの { t（案件）, resp（保存の応答。'ok'なら成功）, verified（true/false/null=確認不能）, count（台帳内の同一uid行数） }
 async function writeBackAndVerify(tasks){
@@ -884,8 +897,7 @@ async function writeBackAndVerify(tasks){
   for (const t of tasks){
     let resp = '';
     try {
-      const r = await fetch(t.url);
-      const txt = await r.text();
+      const txt = await saveRecordToGAS(t.p.source, t.rec);
       try {
         const j = JSON.parse(txt);
         resp = j && j.status === 'ok' ? 'ok' : ('エラー応答：' + (j && j.message ? j.message : txt.slice(0, 80)));
