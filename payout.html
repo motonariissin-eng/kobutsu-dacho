@@ -805,7 +805,7 @@ function exportPayoutJournalCSV(){
     }
   }
 
-  const no = 'PO' + payoutDate.replace(/-/g,''); // 伝票番号：出金消込と分かるよう接頭辞を付けて重複を防ぐ
+  const no = 'PO' + payoutDate.replace(/-/g,'') + '-' + bank; // 伝票番号：同じ日の別の出金と重ならないよう入金額も付ける（同じ出金を出し直すと同じ番号になる）
   const dateSlash = fmtDateSlash(payoutDate);
   const header = ['[表題行]','日付','伝票No.','借方勘定科目','借方税区分','借方金額','貸方勘定科目','貸方税区分','貸方金額','摘要'];
   const rows = [
