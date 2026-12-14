@@ -146,11 +146,11 @@
           <option value="ゆうちょ銀行">ゆうちょ銀行（ヤフオク・ジモティ）</option>
         </select>
       </div>
-      <div class="field"><label>出金日（振込があった日） *</label><input type="date" id="pd-date"></div>
+      <div class="field"><label>出金日（振込があった日） *</label><input type="date" id="pd-date" onclick="try{this.showPicker()}catch(e){}"></div>
     </div>
     <div class="row2">
-      <div class="field"><label>振込手数料（円）</label><input type="text" inputmode="numeric" id="pd-fee" placeholder="0" oninput="delete this.dataset.auto; updatePayoutDiff()"></div>
-      <div class="field"><label>銀行入金額（円） *</label><input type="text" inputmode="numeric" id="pd-bank" placeholder="0" oninput="updatePayoutDiff()"></div>
+      <div class="field"><label>振込手数料（円）</label><input type="text" inputmode="numeric" id="pd-fee" placeholder="0" oninput="delete this.dataset.auto; autofillBankAmount(); updatePayoutDiff()"></div>
+      <div class="field"><label>銀行入金額（円） *</label><input type="text" inputmode="numeric" id="pd-bank" placeholder="0" oninput="delete this.dataset.auto; updatePayoutDiff()"></div>
     </div>
     <div id="payout-diff-check" style="font-size:12px;margin-bottom:8px"></div>
     <div class="field" id="pd-diff-handling-field" style="display:none;margin-bottom:10px">
@@ -683,7 +683,24 @@ function togglePayoutSelectAll(cb){
 }
 function updateSelectionSummary(){
   autofillWithdrawalFee();
+  autofillBankAmount();
   updatePayoutDiff();
+}
+// 銀行入金額を「選んだ合計 − 手数料」で自動入力する。手で書き換えた値は上書きしない。
+// 一覧を開いた直後のように全部にチェックが入っている間は入れない（全件をそのまま出力してしまわないように）。
+function autofillBankAmount(){
+  const bankEl = document.getElementById('pd-bank');
+  if (!bankEl || (bankEl.value !== '' && bankEl.dataset.auto !== '1')) return;
+  const all = document.querySelectorAll('.pd-check').length;
+  const checked = document.querySelectorAll('.pd-check:checked').length;
+  const amount = getSelectedPayoutTotal() - num('pd-fee');
+  if (checked > 0 && (checked < all || all === 1) && amount > 0){
+    bankEl.value = amount;
+    bankEl.dataset.auto = '1';
+  } else {
+    bankEl.value = '';
+    delete bankEl.dataset.auto;
+  }
 }
 // ★追加：選択中の案件がすべて同じプラットフォーム（メルカリ／ヤフオク／ジモティ）なら、
 //   振込依頼1回分の手数料を自動入力する。手動で書き換えた値は上書きしない
