@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>統合出金消込ツール</title>
+<style>
+  :root {
+    --bg: #0f0f0f; --surface: #1a1a1a; --surface2: #242424; --border: #2e2e2e;
+    --accent: #e8a020; --text: #e8e8e8; --text2: #999; --danger: #c03030;
+    --in-badge: #1a5a9a; --out-badge: #9a2020;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', sans-serif; background: var(--bg); color: var(--text); font-size: 14px; min-height: 100vh; }
+  header { background: var(--surface); border-bottom: 2px solid var(--accent); padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 100; }
+  header h1 { font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: 0.05em; }
+  nav { display: flex; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x:auto; }
+  nav button { flex: 1; padding: 10px 4px; background: none; border: none; border-bottom: 3px solid transparent; color: var(--text2); font-size: 12px; cursor: pointer; white-space:nowrap; }
+  nav button.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab { display: none; padding: 12px; }
+  .tab.active { display: block; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 14px; margin-bottom: 12px; }
+  .card h2 { font-size: 13px; color: var(--accent); margin-bottom: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .card p.desc { font-size: 12px; color: var(--text2); margin-bottom: 10px; }
+  .row-clickable { cursor: pointer; }
+  .row-clickable:hover { background: rgba(255,255,255,0.04); }
+  .detail-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center; }
+  .detail-overlay.show { display:flex; }
+  .detail-box { background: var(--surface); border:1px solid var(--border); border-radius:8px; padding:20px; max-width:520px; width:90%; max-height:80vh; overflow:auto; }
+  .detail-box h3 { color: var(--accent); font-size:14px; margin-bottom:14px; padding-bottom:8px; border-bottom:1px solid var(--border); }
+  .detail-row { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; }
+  .detail-row span:first-child { color: var(--text2); flex-shrink:0; }
+  .detail-row span:last-child { text-align:right; word-break:break-word; }
+  .detail-close { margin-top:14px; width:100%; }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; font-size: 11px; color: var(--text2); margin-bottom: 3px; }
+  .field input, .field select, .field textarea {
+    width: 100%; background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 4px; color: var(--text); padding: 8px 10px; font-size: 13px; outline: none; font-family: inherit;
+  }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 16px; border: none; border-radius: 4px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #000; }
+  .btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-group { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { padding:4px 8px; border-bottom:1px solid var(--border); text-align:left; }
+  th { color:var(--text2); }
+  td.num, th.num { text-align:right; }
+  .src-tag { font-size:10px; padding:1px 6px; border-radius:8px; margin-right:4px; }
+  .src-bike { background:#1a5a9a; }
+  .src-parts { background:#7a4a1a; }
+  .src-docs { background:#2a7a3a; }
+  .src-internal { background:#7a1a1a; }
+  .empty { font-size:12px; color:var(--text2); padding:10px 0; }
+  .msg { font-size:12px; padding:8px 10px; border-radius:5px; margin-top:8px; }
+  .msg.ok { background:#123; color:#4c8; }
+  .msg.err { background:#311; color:#e66; }
+  .loading { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 500; align-items: center; justify-content: center; color: var(--accent); font-size: 14px; }
+  .loading.show { display: flex; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(80px); background: #222; border: 1px solid var(--border); color: var(--text); padding: 9px 20px; border-radius: 18px; font-size: 13px; z-index: 999; transition: transform .3s; white-space: nowrap; }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+  #toast.ok { border-color: #2a7; color: #2a7; }
+  #toast.err { border-color: #c44; color: #c44; }
+  .scrollbox{ overflow-x:auto; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🔗 統合出金消込ツール</h1>
+  <span id="hCount" style="font-size:11px;color:var(--text2)">-</span>
+</header>
+
+<nav>
+  <button class="active" onclick="tab('t-payout',this)">出金消込</button>
+  <button onclick="tab('t-cash',this)">現金化登録</button>
+  <button onclick="tab('t-docs',this)">書類売上登録</button>
+  <button onclick="tab('t-manage',this)">データ管理</button>
+</nav>
+
+<!-- ===== 出金消込 ===== -->
+<div id="t-payout" class="tab active">
+  <div class="card">
+    <h2>1. 未出金の一覧（バイク台帳・小物台帳・書類、3カテゴリ横断）</h2>
+    <p class="desc">1回のメルカリ振込に複数カテゴリの案件が混ざっていても、ここでまとめて選んで消込みできます。まず「最新の状態を取得」を押してください。</p>
+    <div class="btn-group" style="margin-top:0;margin-bottom:10px">
+      <button class="btn btn-primary" onclick="refreshPending()">最新の状態を取得</button>
+    </div>
+    <label style="font-size:12px;color:var(--text2);display:flex;align-items:center;gap:6px;margin-bottom:8px">
+      <input type="checkbox" id="pu-fetch-all"> 全期間を取得する（普段は不要。売却済み・出金済みで13か月より前の古い記録も含めて探したいときだけON）
+    </label>
+    <div id="fetch-status" style="font-size:12px;color:var(--text2);margin-bottom:8px"></div>
+    <div class="scrollbox" id="payout-pending-list"><p class="empty">「最新の状態を取得」を押してください</p></div>
+  </div>
+
+  <div class="card">
+    <h2>2. メルカリ内でそのまま仕入・費用に使った場合の消込（銀行を経由しない）</h2>
+    <p class="desc"><strong>メルカリ内で使った分がなければ、ここは使いません。</strong>「何月何日に、いくら分をメルカリ内で使った」という取引をここで登録すると、「1. 未出金の一覧」に<strong>マイナスの取引として追加</strong>されます。お金は銀行を経由していないので「普通預金」ではなく、仕入・費用の勘定科目に対して未収入金を直接取り崩す仕訳を作ります。</p>
+    <div class="row2">
+      <div class="field"><label>使用日（メルカリ内で購入した日） *</label><input type="date" id="pu-date" onchange="togglePuCustom()"></div>
+      <div class="field"><label>金額（円） *</label><input type="text" inputmode="numeric" id="pu-amount" placeholder="例：3000" oninput="togglePuCustom()"></div>
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label>使途の勘定科目 *</label>
+        <select id="pu-account" onchange="togglePuCustom()">
+          <option value="仕入高">仕入高（転売目的の部品仕入）</option>
+          <option value="消耗品費">消耗品費（自社使用の消耗品）</option>
+          <option value="工具器具備品">工具器具備品</option>
+          <option value="荷造運賃">荷造運賃</option>
+          <option value="交際費">交際費</option>
+          <option value="事業主貸">事業主貸（私用・プライベートで使った分）</option>
+          <option value="__custom">その他（自由入力）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>税区分</label>
+        <select id="pu-tax">
+          <option value="課対仕入10%">課対仕入10%（適格＝インボイスあり）</option>
+          <option value="課対仕入（控80）10%">課対仕入（控80）10%（個人から仕入・経過措置80%控除／〜2026/9）</option>
+          <option value="課対仕入（控70）10%">課対仕入（控70）10%（個人から仕入・経過措置70%控除／2026/10〜2028/9）</option>
+          <option value="課対仕入8%（軽減）">課対仕入8%（軽減）（適格＝インボイスあり）</option>
+          <option value="課対仕入（控80）8%（軽減）">課対仕入（控80）8%（軽減）（個人から仕入・経過措置80%控除／〜2026/9）</option>
+          <option value="課対仕入（控70）8%（軽減）">課対仕入（控70）8%（軽減）（個人から仕入・経過措置70%控除／2026/10〜2028/9）</option>
+          <option value="対象外">対象外</option>
+        </select>
+      </div>
+    </div>
+    <div class="field" id="pu-custom-field" style="display:none"><label>勘定科目名（自由入力）</label><input type="text" id="pu-account-custom" placeholder="例：車両部品費"></div>
+    <div class="field"><label>摘要・備考</label><input type="text" id="pu-memo" placeholder="例：メルカリ売上金で部品購入（銀行を経由せず）"></div>
+    <div class="btn-group">
+      <button class="btn btn-primary" onclick="addInternalUseRecord()">この内容で「1. 未出金の一覧」にマイナス取引として追加</button>
+    </div>
+    <div id="pu-msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. 今回の振込情報を入力</h2>
+    <div class="row2">
+      <div class="field"><label>入金先口座 *</label>
+        <select id="pd-account">
+          <option value="埼玉縣信用金庫">埼玉縣信用金庫（メルカリ）</option>
+          <option value="ゆうちょ銀行">ゆうちょ銀行（ヤフオク・ジモティ）</option>
+        </select>
+      </div>
+      <div class="field"><label>出金日（振込があった日） *</label><input type="date" id="pd-date" onclick="try{this.showPicker()}catch(e){}"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>振込手数料（円）</label><input type="text" inputmode="numeric" id="pd-fee" placeholder="0" oninput="delete this.dataset.auto; autofillBankAmount(); updatePayoutDiff()"></div>
+      <div class="field"><label>銀行入金額（円） *</label><input type="text" inputmode="numeric" id="pd-bank" placeholder="0" oninput="delete this.dataset.auto; updatePayoutDiff()"></div>
+    </div>
+    <div id="payout-diff-check" style="font-size:12px;margin-bottom:8px"></div>
+    <div class="field" id="pd-diff-handling-field" style="display:none;margin-bottom:10px">
+      <label>差額の扱い</label>
+      <select id="pd-diff-handling">
+        <option value="none">まだ選ばない（今は警告だけでよい）</option>
+        <option value="owner">事業主借として処理する（私物の売却など、事業と関係ないお金が混ざった）</option>
+        <option value="ignore">仕訳には含めず、そのまま無視する（非推奨・借貸不一致のまま出力）</option>
+      </select>
+    </div>
+    <label style="font-size:12px;color:var(--text2);display:flex;align-items:flex-start;gap:6px;margin-top:8px">
+      <input type="checkbox" id="pd-nocsv" style="margin-top:2px"> CSVは出力せず、台帳の「出金済み」の印だけ更新する（すでにfreeeへ取り込み済みのときだけチェック）
+    </label>
+    <div class="btn-group">
+      <button class="btn btn-primary" onclick="exportPayoutJournalCSV()">CSVを出力して出金済にする</button>
+    </div>
+    <div id="payout-msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>4. 出金済・消込済の取り消し（誤ってCSVを出力してしまった場合）</h2>
+    <p class="desc">freeeへの取り込みに失敗した等で、「出金済」や「消込済（銀行未経由）」を取り消して未出金に戻したい場合はここから選んでください。取り消すと、再度「1. 未出金の一覧」に表示されるようになります。</p>
+    <div class="scrollbox" id="paid-list"><p class="empty">「最新の状態を取得」を押すと、出金済・消込済の一覧もここに表示されます</p></div>
+    <div class="btn-group">
+      <button class="btn btn-danger" onclick="revertPayout()">選択した案件を未出金に戻す</button>
+    </div>
+    <div id="revert-msg"></div>
+  </div>
+</div>
+
+<!-- ===== 現金化登録 ===== -->
+<div id="t-cash" class="tab">
+  <div class="card">
+    <h2>現金化（普通預金 → 現金）を登録</h2>
+    <p class="desc">売上のカテゴリに関係なく、銀行から引き出して現金化した金額をそのまま登録します。売上・仕入とは無関係の「資産の振替」です。</p>
+    <div class="row2">
+      <div class="field"><label>日付 *</label><input type="date" id="cash-date"></div>
+      <div class="field"><label>現金化した金額（円） *</label><input type="text" inputmode="numeric" id="cash-amount" placeholder="0"></div>
+    </div>
+    <div class="field"><label>備考（任意）</label><input type="text" id="cash-memo" placeholder="例：ATM引き出し"></div>
+    <div class="btn-group">
+      <button class="btn btn-primary" onclick="addCashRecord()">登録する</button>
+    </div>
+    <div id="cash-add-msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>登録済みの現金化一覧</h2>
+    <div class="scrollbox" id="cash-list"></div>
+    <div class="btn-group">
+      <button class="btn btn-primary" onclick="exportCashCSV()">選択分をfreee用CSVで出力</button>
+    </div>
+    <div id="cash-export-msg"></div>
+  </div>
+</div>
+
+<!-- ===== 書類売上登録 ===== -->
+<div id="t-docs" class="tab">
+  <div class="card">
+    <h2>書類売上を登録</h2>
+    <p class="desc">古物台帳の対象にならない「書類」などの売上を記録します。出金消込は「出金消込」タブでバイク・小物とまとめて行います。</p>
+    <div class="row2">
+      <div class="field"><label>日付 *</label><input type="date" id="doc-date"></div>
+      <div class="field"><label>販売金額（円） *</label><input type="text" inputmode="numeric" id="doc-price" value="300"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>販売手数料（円）</label><input type="text" inputmode="numeric" id="doc-fee" value="30"></div>
+      <div class="field"><label>送料・荷造り料金（円）</label><input type="text" inputmode="numeric" id="doc-shipping" value="210"></div>
+    </div>
+    <div class="field"><label>品名・内容</label><input type="text" id="doc-item" value="書類発送料"></div>
+    <div class="field"><label>売却先（任意）</label><input type="text" id="doc-name" value="メルカリ購入者様"></div>
+    <div class="btn-group">
+      <button class="btn btn-primary" onclick="addDocRecord()">追加する</button>
+    </div>
+    <div id="doc-add-msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>登録済みの一覧</h2>
+    <div class="scrollbox" id="doc-list"></div>
+  </div>
+
+  <div class="card">
+    <h2>CSV：書類の売上登録用（未収入金／売上高）</h2>
+    <p class="desc">未出金の記録から仕訳を出力します。freeeの［取引入力］→［振替伝票］→［インポート］で取り込んでください。</p>
+    <div class="btn-group">
+      <button class="btn btn-secondary" onclick="exportDocSalesJournalCSV()">CSVを出力</button>
+    </div>
+    <div id="doc-sales-msg"></div>
+  </div>
+</div>
+
+<!-- ===== データ管理 ===== -->
+<div id="t-manage" class="tab">
+  <div class="card">
+    <h2>旧・書類売上記録ツールからの移行</h2>
+    <p class="desc">以前の「書類売上記録ツール」で出力した「全件CSVバックアップ」ファイルを取り込んで、このツールに引き継ぎます。</p>
+    <input type="file" id="import-file" accept=".csv" onchange="importDocBackup(event)">
+    <div id="import-msg"></div>
+  </div>
+  <div class="card">
+    <h2>書類データのバックアップ</h2>
+    <div class="btn-group" style="margin-top:0">
+      <button class="btn btn-secondary" onclick="exportDocBackupCSV()">書類データを全件CSVバックアップ</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>現金化データのバックアップ</h2>
+    <div class="btn-group" style="margin-top:0">
+      <button class="btn btn-secondary" onclick="exportCashBackupCSV()">現金化データを全件CSVバックアップ</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>全データ削除（このツールのローカルデータのみ）</h2>
+    <p class="desc">バイク台帳・小物台帳のGAS側データには影響しません。書類・現金化のローカルデータのみ削除します。</p>
+    <div class="btn-group" style="margin-top:0">
+      <button class="btn btn-danger" onclick="clearAllLocal()">全データ削除</button>
+    </div>
+  </div>
+</div>
+
+<div class="loading" id="loading"><span>処理中...</span></div>
+<div id="toast"></div>
+
+<script>
+// ===== 設定：既存の台帳2つのGASエンドポイント（各ファイルの<script>内 const GAS と同じもの） =====
+const GAS_BIKE = 'https://script.google.com/macros/s/AKfycbx0im_SDcqNpUAGqYUqJ9Y4c-aHDZbaQIQ1ohHKEhCfkvUeEHaSWY2YtXT8lDPpolHx/exec';
+const GAS_PARTS = 'https://script.google.com/macros/s/AKfycbzbR0hubVD_B0bJSyxLUe1bhxYkFBFU_UhzuulJNqB_WjMJ9DHSnMJ1E5l2oCjLwdlu/exec';
+const LS_DOCS = 'doc_sales_records_v1'; // 旧・書類売上記録ツールと同じキー名（同ブラウザなら引き継がれる場合あり）
+const LS_CASH = 'cash_conversions_v1';
+const LS_INTERNAL = 'internal_use_records_v1'; // メルカリ内でそのまま使った（銀行を経由しない）マイナス取引
+
+let bikeEntries = [];
+let partsEntries = [];
+let pendingList = []; // 統合済みの未出金一覧（レンダリング時に作る。checkbox value のキーで検索できるようにする）
+
+// ===== 共通ユーティリティ =====
+function todayISO(){ return new Date().toISOString().slice(0,10); }
+function fmtDateSlash(iso){
+  if (!iso) return '';
+  const p = String(iso).split(/[-/]/);
+  return p.length === 3 ? p.join('/') : iso;
+}
+function toast(msg, type){
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.className = 'show' + (type ? ' '+type : '');
+  clearTimeout(window._toastT); window._toastT = setTimeout(()=>{ el.className=''; }, 4000);
+}
+function msgBox(elId, text, type){
+  const el = document.getElementById(elId);
+  el.innerHTML = '<div class="msg '+type+'">'+text+'</div>';
+  setTimeout(()=>{ if (el.innerHTML.includes(text)) el.innerHTML=''; }, 5000);
+}
+function showLoad(on){
+  document.getElementById('loading').className = 'loading' + (on?' show':'');
+}
+function downloadCSV(header, rows, filename){
+  const esc = v => '"' + String(v ?? '').replace(/"/g,'""') + '"';
+  const csv = [header.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], {type:'text/csv;charset=utf-8'}));
+  a.download = filename;
+  a.click();
+}
+function num(id){ return parseInt((document.getElementById(id)?.value||'').replace(/,/g,'')) || 0; }
+function v(id){ return document.getElementById(id)?.value || ''; }
+
+// ===== メモタグ（バイク・小物台帳と同じ埋め込み方式） =====
+function parseMemoTag(memo, tag){
+  const m = (memo || '').match(new RegExp('\\[' + tag + ':([^\\]]*)\\]'));
+  return m ? m[1] : '';
+}
+function setMemoTag(memo, tag, value){
+  const re = new RegExp('\\[' + tag + ':[^\\]]*\\]', 'g');
+  let m = (memo || '').replace(re, '').trim();
+  if (value !== null && value !== undefined && value !== '') {
+    m = ('[' + tag + ':' + value + ']' + (m ? ' ' + m : '')).trim();
+  }
+  return m;
+}
+function isOutKubun(k){ return k && k.includes('払出'); }
+function salesAmountOf(rec){
+  const t = parseInt(rec.totalPrice) || 0;
+  if (t > 0) return t;
+  return parseInt(rec.price) || 0;
+}
+function platformFeeOf(rec){ return parseInt(parseMemoTag(rec.memo, '手数料')) || 0; }
+function shippingOf(rec){ return parseInt(parseMemoTag(rec.memo, '送料')) || 0; } // 小物台帳のみ使用（バイク台帳は該当タグなし＝常に0）
+// 入金方法：明示タグがあればそれを優先。タグがない過去データは、相手方氏名から推測する
+// （メルカリ・ジモティを選ぶと氏名欄に自動でその名前が入る仕組みのため、
+//  それ以外の氏名＝直接取引の本名とみなし、現金と推測する。ヤフオクは現金・口座どちらもあり得るため
+//  推測できず、これまで通り口座扱いのままとする＝過去分は必要に応じて個別に選び直してください）。
+function receiveMethodOf(rec){
+  const tagged = parseMemoTag(rec.memo, '入金方法');
+  if (tagged) return tagged;
+  const nm = (rec.name || '').trim();
+  // 完全一致ではなく「含むか」で判定する。氏名欄に「メルカリ　〇〇様」のように
+  // プラットフォーム名＋敬称・実名を付け足しているケースでも正しく判定できるようにするため。
+  if (nm.includes('ジモティ')) {
+    // ジモティは手数料の記録があれば「あんしん決済＝口座」、なければ「手渡し＝現金」と推測
+    return (parseInt(rec.platformFee) || 0) > 0 ? '口座' : '現金';
+  }
+  if (nm && !nm.includes('メルカリ') && !nm.includes('ヤフオク')) return '現金';
+  return '口座';
+}
+function payoutDoneOf(rec){ return parseMemoTag(rec.memo, '出金済') === '1'; }
+// どの銀行口座に着金するかをプラットフォームから判定する。
+// メルカリ→埼玉縣信用金庫、ヤフオク・ジモティ（あんしん決済）→ゆうちょ銀行。
+function bankAccountOf(rec){
+  const nm = (rec.name || rec.item || '').trim();
+  if (nm.includes('ヤフオク') || nm.includes('ジモティ')) return 'ゆうちょ銀行';
+  return '埼玉縣信用金庫';
+}
+// ★追加：振込依頼1回につきかかる手数料（メルカリ¥200／ヤフオク¥100／ジモティ¥150、
+//   いずれも1回の振込依頼につき1回分。複数件まとめて依頼しても手数料は増えない）を
+//   自動入力するための、プラットフォーム判定と手数料テーブル。
+const WITHDRAWAL_FEE_BY_CHANNEL = { 'メルカリ': 200, 'ヤフオク': 100, 'ジモティ': 150 };
+function channelOf(rec){
+  const nm = (rec.name || rec.item || '').trim();
+  if (nm.includes('メルカリ')) return 'メルカリ';
+  if (nm.includes('ヤフオク')) return 'ヤフオク';
+  if (nm.includes('ジモティ')) return 'ジモティ';
+  return null;
+}
+function totalReceivableOf(rec){ return salesAmountOf(rec) - platformFeeOf(rec) - shippingOf(rec); }
+function remainingOf(rec){
+  if (payoutDoneOf(rec)) return 0;
+  const bal = parseMemoTag(rec.memo, '残高');
+  if (bal !== '') return parseInt(bal, 10) || 0;
+  return totalReceivableOf(rec);
+}
+function totalReceivableOfDoc(d){ return (parseInt(d.price)||0) - (parseInt(d.fee)||0) - (parseInt(d.shipping)||0); }
+function remainingOfDoc(d){
+  if (d.payoutDone) return 0;
+  if (d.payoutBalance !== undefined && d.payoutBalance !== null && d.payoutBalance !== '') return parseInt(d.payoutBalance, 10) || 0;
+  return totalReceivableOfDoc(d);
+}
+
+// ===== タブ切替 =====
+function tab(id, btn){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+  if (id === 't-cash') renderCashList();
+  if (id === 't-docs') renderDocList();
+}
+
+// ===== localStorage（書類・現金化） =====
+function loadDocs(){ try { return JSON.parse(localStorage.getItem(LS_DOCS) || '[]'); } catch(e){ return []; } }
+function saveDocs(d){ localStorage.setItem(LS_DOCS, JSON.stringify(d)); }
+function loadCash(){ try { return JSON.parse(localStorage.getItem(LS_CASH) || '[]'); } catch(e){ return []; } }
+function saveCash(d){ localStorage.setItem(LS_CASH, JSON.stringify(d)); }
+function loadInternal(){ try { return JSON.parse(localStorage.getItem(LS_INTERNAL) || '[]'); } catch(e){ return []; } }
+function saveInternal(d){ localStorage.setItem(LS_INTERNAL, JSON.stringify(d)); }
+
+// ===== 出金消込：GASから取得 =====
+function fetchGAS(url){
+  return fetch(url).then(r=>r.text()).then(txt=>{
+    let res;
+    try { res = JSON.parse(txt); }
+    catch(e){
+      // JSONでなくHTMLが返ってきた場合（GASのエラー画面・ログイン画面・権限エラーなど）
+      const plain = txt.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,160);
+      throw new Error('GASがJSONではなくHTMLを返しました：' + (plain || '(空)'));
+    }
+    if (res && Array.isArray(res.entries)) return res.entries;
+    if (res && res.error) throw new Error('GASエラー：' + res.error);
+    throw new Error('想定外の応答形式');
+  });
+}
+// since付きで失敗したら、sinceなしで1回だけ再試行する（GAS側のsince処理が原因の切り分け＆救済）
+function fetchGASWithFallback(base, since){
+  if (!since) return fetchGAS(base);
+  return fetchGAS(base + since).catch(err=>{
+    console.warn('since付き取得に失敗、sinceなしで再試行:', err.message);
+    return fetchGAS(base).then(v=>{ v._fallback = true; return v; });
+  });
+}
+
+// ===== 取得の絞り込み（since） =====
+// GAS側は「未売却の在庫」「未出金の払出」は常に返してくれるので、
+// ここでの絞り込みは「売却済み・出金済みで完全に終わった古い記録」を
+// 取得対象から外すためだけのもの（在庫・未収金の追跡には影響しない）。
+function getSinceParam(){
+  const monthsBack = document.getElementById('pu-fetch-all')?.checked ? null : 13; // 直近13か月（＋未処理分は無条件）
+  if (monthsBack === null) return '';
+  const d = new Date();
+  d.setMonth(d.getMonth() - monthsBack);
+  return '?since=' + d.toISOString().slice(0,10);
+}
+
+function refreshPending(){
+  const statusEl = document.getElementById('fetch-status');
+  statusEl.textContent = '取得中...';
+  showLoad(true);
+  const since = getSinceParam();
+  Promise.allSettled([fetchGASWithFallback(GAS_BIKE, since), fetchGASWithFallback(GAS_PARTS, since)]).then(([bikeRes, partsRes])=>{
+    showLoad(false);
+    const errors = [];
+    if (bikeRes.status === 'fulfilled') bikeEntries = bikeRes.value;
+    else { bikeEntries = []; errors.push('バイク台帳の取得に失敗：' + bikeRes.reason.message + '［使用中のバイクURL: …' + GAS_BIKE.slice(-24) + '］'); }
+    if (partsRes.status === 'fulfilled') partsEntries = partsRes.value;
+    else { partsEntries = []; errors.push('小物台帳の取得に失敗：' + partsRes.reason.message); }
+    statusEl.innerHTML = errors.length
+      ? '<span style="color:#e66">' + errors.join('／') + '</span>'
+      : '<span style="color:#4c8">取得完了（バイク' + bikeEntries.length + '件・小物' + partsEntries.length + '件のデータを確認しました）</span>';
+    renderPendingList();
+    renderPaidList();
+  });
+}
+
+function getUnifiedPendingList(){
+  const list = [];
+  bikeEntries.filter(d => isOutKubun(d.kubun) && salesAmountOf(d) > 0 && remainingOf(d) > 0 && receiveMethodOf(d) !== '現金').forEach(d => {
+    list.push({ key:'bike|'+d.uid, source:'bike', label:'バイク', date:d.date, item:(d.feature||'').replace(/\n/g,' '), name:d.name||'', receivable: remainingOf(d), account: bankAccountOf(d), raw:d });
+  });
+  partsEntries.filter(d => isOutKubun(d.kubun) && salesAmountOf(d) > 0 && remainingOf(d) > 0 && receiveMethodOf(d) !== '現金').forEach(d => {
+    list.push({ key:'parts|'+d.uid, source:'parts', label:'小物', date:d.date, item:(d.feature||'').replace(/\n/g,' '), name:d.name||'', receivable: remainingOf(d), account: bankAccountOf(d), raw:d });
+  });
+  loadDocs().filter(d => remainingOfDoc(d) > 0).forEach(d => {
+    list.push({ key:'docs|'+d.id, source:'docs', label:'書類', date:d.date, item:d.item||'書類', name:d.name||'', receivable: remainingOfDoc(d), account: bankAccountOf(d), raw:d });
+  });
+  loadInternal().forEach(d => {
+    list.push({ key:'internal|'+d.id, source:'internal', label:'内部消化', date:d.date, item:d.memo||d.account, name:'', receivable: -d.amount, account: d.account, raw:d });
+  });
+  return list.sort((a,b)=> a.date < b.date ? -1 : 1);
+}
+
+// ===== 出金済の取り消し =====
+let paidList = [];
+
+function getUnifiedPaidList(){
+  const list = [];
+  bikeEntries.filter(d => isOutKubun(d.kubun) && salesAmountOf(d) > 0 && payoutDoneOf(d) && receiveMethodOf(d) !== '現金').forEach(d => {
+    list.push({ key:'bike|'+d.uid, source:'bike', label:'バイク', date:d.date, item:(d.feature||'').replace(/\n/g,' '), name:d.name||'', receivable: totalReceivableOf(d), payoutDate: parseMemoTag(d.memo,'出金日'), method: parseMemoTag(d.memo,'出金方法') || '銀行', account: parseMemoTag(d.memo,'消込先'), raw:d });
+  });
+  partsEntries.filter(d => isOutKubun(d.kubun) && salesAmountOf(d) > 0 && payoutDoneOf(d) && receiveMethodOf(d) !== '現金').forEach(d => {
+    list.push({ key:'parts|'+d.uid, source:'parts', label:'小物', date:d.date, item:(d.feature||'').replace(/\n/g,' '), name:d.name||'', receivable: totalReceivableOf(d), payoutDate: parseMemoTag(d.memo,'出金日'), method: parseMemoTag(d.memo,'出金方法') || '銀行', account: parseMemoTag(d.memo,'消込先'), raw:d });
+  });
+  loadDocs().filter(d => d.payoutDone).forEach(d => {
+    list.push({ key:'docs|'+d.id, source:'docs', label:'書類', date:d.date, item:d.item||'書類', name:d.name||'', receivable: (parseInt(d.price)||0) - (parseInt(d.fee)||0) - (parseInt(d.shipping)||0), payoutDate: d.payoutDate||'', method: d.payoutMethod || '銀行', account: d.payoutAccount || '', raw:d });
+  });
+  return list.sort((a,b)=> a.date < b.date ? -1 : 1);
+}
+
+function renderPaidList(){
+  paidList = getUnifiedPaidList();
+  const wrap = document.getElementById('paid-list');
+  if (!paidList.length){ wrap.innerHTML = '<p class="empty">出金済・消込済の記録はありません</p>'; return; }
+  wrap.innerHTML = `
+    <table>
+      <thead><tr>
+        <th></th><th>区分</th><th>日付</th><th>品名</th><th class="num">未収入金</th><th>処理日</th><th>方法</th>
+      </tr></thead>
+      <tbody>
+        ${paidList.map(p => `
+          <tr>
+            <td><input type="checkbox" class="paid-check" value="${p.key}"></td>
+            <td><span class="src-tag src-${p.source}">${p.label}</span></td>
+            <td>${p.date}</td>
+            <td>${p.item}</td>
+            <td class="num">¥${p.receivable.toLocaleString()}</td>
+            <td>${p.payoutDate||''}</td>
+            <td>${p.method === '銀行' ? '銀行振込' : '内部消化（' + (p.account||p.method) + '）'}</td>
+          </tr>`).join('')}
+      </tbody>
+    </table>`;
+}
+
+function revertPayout(){
+  const checks = Array.from(document.querySelectorAll('.paid-check:checked'));
+  if (!checks.length){ msgBox('revert-msg', '未出金に戻す案件を選択してください', 'err'); return; }
+  if (!confirm(checks.length + '件を「未出金」に戻します。よろしいですか？（freeeにまだ取り込まれていない場合のみ行ってください）')) return;
+
+  const selectedKeys = new Set(checks.map(el => el.value));
+  const selectedItems = paidList.filter(p => selectedKeys.has(p.key));
+
+  showLoad(true);
+  const writebacks = [];
+  const docsAll = loadDocs();
+  selectedItems.forEach(p => {
+    if (p.source === 'docs'){
+      const rec = docsAll.find(d => String(d.id) === String(p.raw.id));
+      if (rec){ rec.payoutDone = false; rec.payoutDate = ''; rec.payoutMethod = ''; rec.payoutAccount = ''; rec.payoutBalance = null; }
+    } else {
+      const rec = Object.assign({}, p.raw);
+      rec.memo = setMemoTag(rec.memo, '出金済', null);
+      rec.memo = setMemoTag(rec.memo, '出金日', null);
+      rec.memo = setMemoTag(rec.memo, '出金方法', null);
+      rec.memo = setMemoTag(rec.memo, '消込先', null);
+      rec.memo = setMemoTag(rec.memo, '残高', null);
+      writebacks.push(saveRecordToGAS(p.source, rec).then(txt => JSON.parse(txt)));
+    }
+  });
+  saveDocs(docsAll);
+
+  Promise.allSettled(writebacks).then(results => {
+    showLoad(false);
+    const failed = results.filter(r => r.status === 'rejected' || (r.value && r.value.status !== 'ok')).length;
+    if (failed){
+      msgBox('revert-msg', '一部反映に失敗しました（' + failed + '件）。「最新の状態を取得」で再確認してください。', 'err');
+    } else {
+      msgBox('revert-msg', selectedItems.length + '件を未出金に戻しました', 'ok');
+    }
+    refreshPending();
+  });
+}
+
+function renderPendingList(){
+  pendingList = getUnifiedPendingList();
+  const wrap = document.getElementById('payout-pending-list');
+  if (!pendingList.length){ wrap.innerHTML = '<p class="empty">未出金の記録はありません</p>'; return; }
+  const filterVal = document.getElementById('pending-account-filter')?.value || '';
+  const filtered = filterVal ? pendingList.filter(p => p.account === filterVal) : pendingList;
+  wrap.innerHTML = `
+    <div class="field" style="max-width:260px">
+      <label>入金先口座で絞り込み</label>
+      <select id="pending-account-filter" onchange="renderPendingList()">
+        <option value="">すべて</option>
+        <option value="埼玉縣信用金庫">埼玉縣信用金庫（メルカリ）</option>
+        <option value="ゆうちょ銀行">ゆうちょ銀行（ヤフオク・ジモティ）</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr>
+        <th><input type="checkbox" checked onchange="togglePayoutSelectAll(this)"></th>
+        <th>区分</th><th>日付</th><th>品名</th><th>入金先口座／勘定科目</th><th class="num">残り未収入金</th>
+        <th></th>
+      </tr></thead>
+      <tbody>
+        ${filtered.map(p => {
+          if (p.source === 'internal'){
+            return `
+            <tr class="row-clickable" onclick="openDetailModal('${p.key}')">
+              <td onclick="event.stopPropagation()"><input type="checkbox" class="pd-check" value="${p.key}" data-amt="${p.receivable}" checked onchange="updateSelectionSummary()"></td>
+              <td><span class="src-tag src-internal">内部消化</span></td>
+              <td>${p.date}</td>
+              <td>${p.item}</td>
+              <td>${p.account}</td>
+              <td class="num" style="color:#e66">-¥${Math.abs(p.receivable).toLocaleString()}</td>
+              <td onclick="event.stopPropagation()"><button type="button" class="btn btn-secondary" style="font-size:12px;padding:4px 10px" onclick="deleteInternalUseRecord(${p.raw.id})">削除</button></td>
+            </tr>`;
+          }
+          const total = p.source === 'docs' ? totalReceivableOfDoc(p.raw) : totalReceivableOf(p.raw);
+          const partialNote = total > p.receivable ? '<div style="font-size:11px;color:var(--text2)">元¥' + total.toLocaleString() + '（一部すでに消込済）</div>' : '';
+          return `
+          <tr class="row-clickable" onclick="openDetailModal('${p.key}')">
+            <td onclick="event.stopPropagation()"><input type="checkbox" class="pd-check" value="${p.key}" data-amt="${p.receivable}" checked onchange="updateSelectionSummary()"></td>
+            <td><span class="src-tag src-${p.source}">${p.label}</span></td>
+            <td>${p.date}</td>
+            <td>${p.item}</td>
+            <td>${p.account}</td>
+            <td class="num" onclick="event.stopPropagation()">
+              ¥${p.receivable.toLocaleString()}${partialNote}
+              <div style="font-size:11px;color:var(--text2);margin-top:3px">今回消込額
+                <input type="text" inputmode="numeric" class="pd-amt" data-key="${p.key}" value="${p.receivable}" oninput="updateSelectionSummary()" style="width:90px;padding:3px 6px;font-size:12px;text-align:right;background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text)">
+              </div>
+            </td>
+            <td></td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>`;
+  // 絞り込みセレクトの選択状態を保持
+  if (filterVal) document.getElementById('pending-account-filter').value = filterVal;
+  updateSelectionSummary();
+}
+
+// ===== 取引詳細モーダル =====
+// pendingListの中からkeyでレコードを探し、source（bike/parts/docs/internal）に応じて
+// 表示する項目を出し分ける。台帳一覧（index.html）まで見に行かなくても、ここで
+// 取引の全体像（品目・相手方・金額の内訳など）を確認できるようにする。
+function openDetailModal(key){
+  const p = pendingList.find(x => x.key === key);
+  if (!p) return;
+  const d = p.raw;
+  const rows = [];
+  const push = (label, val) => { if (val !== undefined && val !== null && val !== '') rows.push([label, val]); };
+
+  push('区分', p.label);
+  push('日付', p.date);
+
+  if (p.source === 'bike' || p.source === 'parts') {
+    push('取引区分', d.kubun);
+    push('カテゴリ', d.category);
+    push('品目・特徴', d.feature);
+    push('数量', d.qty);
+    push('相手方氏名・商号', d.name);
+    push('住所', d.address);
+    push('職業', d.job);
+    push('確認方法', d.idMethod);
+    push('確認番号', d.idNo);
+    push('売却金額（総額）', d.price ? '¥' + Number(d.price).toLocaleString() : '');
+    push('プラットフォーム手数料', platformFeeOf(d) ? '¥' + platformFeeOf(d).toLocaleString() : '');
+    push('送料・梱包費', shippingOf(d) ? '¥' + shippingOf(d).toLocaleString() : '');
+    push('残り未収入金', '¥' + p.receivable.toLocaleString());
+    push('入金方法', receiveMethodOf(d));
+    push('入金先口座', p.account);
+    push('備考', d.memo);
+  } else if (p.source === 'docs') {
+    push('品目', d.item);
+    push('相手方', d.name);
+    push('金額（総額）', d.price ? '¥' + Number(d.price).toLocaleString() : '');
+    push('手数料', d.fee ? '¥' + Number(d.fee).toLocaleString() : '');
+    push('送料', d.shipping ? '¥' + Number(d.shipping).toLocaleString() : '');
+    push('残り未収入金', '¥' + p.receivable.toLocaleString());
+    push('入金先口座', p.account);
+    push('備考', d.memo);
+  } else if (p.source === 'internal') {
+    push('内容', d.memo || d.account);
+    push('使途の勘定科目', d.account);
+    push('税区分', d.tax);
+    push('金額', '−¥' + Math.abs(p.receivable).toLocaleString());
+  }
+
+  document.getElementById('detail-title').textContent = p.label + '：' + (p.item || '（品目未入力）');
+  document.getElementById('detail-content').innerHTML = rows.map(([label, val]) =>
+    `<div class="detail-row"><span>${label}</span><span>${String(val).replace(/\n/g,'<br>')}</span></div>`
+  ).join('');
+  document.getElementById('detail-overlay').classList.add('show');
+}
+function closeDetailModal(){
+  document.getElementById('detail-overlay').classList.remove('show');
+}
+
+function togglePayoutSelectAll(cb){
+  document.querySelectorAll('.pd-check').forEach(el => el.checked = cb.checked);
+  updateSelectionSummary();
+}
+function updateSelectionSummary(){
+  autofillWithdrawalFee();
+  autofillBankAmount();
+  updatePayoutDiff();
+}
+// 銀行入金額を「選んだ合計 − 手数料」で自動入力する。手で書き換えた値は上書きしない。
+// 一覧を開いた直後のように全部にチェックが入っている間は入れない（全件をそのまま出力してしまわないように）。
+function autofillBankAmount(){
+  const bankEl = document.getElementById('pd-bank');
+  if (!bankEl || (bankEl.value !== '' && bankEl.dataset.auto !== '1')) return;
+  const all = document.querySelectorAll('.pd-check').length;
+  const checked = document.querySelectorAll('.pd-check:checked').length;
+  const amount = getSelectedPayoutTotal() - num('pd-fee');
+  if (checked > 0 && (checked < all || all === 1) && amount > 0){
+    bankEl.value = amount;
+    bankEl.dataset.auto = '1';
+  } else {
+    bankEl.value = '';
+    delete bankEl.dataset.auto;
+  }
+}
+// ★追加：選択中の案件がすべて同じプラットフォーム（メルカリ／ヤフオク／ジモティ）なら、
+//   振込依頼1回分の手数料を自動入力する。手動で書き換えた値は上書きしない
+//   （pd-feeにこちらが入れた値かどうかをdata-auto属性で判定）。
+//   内部消化（internal）はプラットフォーム判定の対象外として無視する。
+function autofillWithdrawalFee(){
+  const feeEl = document.getElementById('pd-fee');
+  if (!feeEl) return;
+  const channels = new Set();
+  document.querySelectorAll('.pd-check:checked').forEach(el => {
+    const p = pendingList.find(x => x.key === el.value);
+    if (!p || p.source === 'internal') return;
+    const ch = channelOf(p.raw);
+    if (ch) channels.add(ch);
+  });
+  const isAutoValue = feeEl.dataset.auto === '1';
+  if (channels.size === 1) {
+    const ch = [...channels][0];
+    const fee = WITHDRAWAL_FEE_BY_CHANNEL[ch];
+    if (fee !== undefined && (feeEl.value === '' || isAutoValue)) {
+      feeEl.value = fee;
+      feeEl.dataset.auto = '1';
+    }
+  } else if (isAutoValue) {
+    // 複数プラットフォームが混在（本来は振込依頼ごとに分けるべき）、または対象なし→自動入力を取り消す
+    feeEl.value = '';
+    delete feeEl.dataset.auto;
+  }
+}
+// 今回消込する金額：行ごとの入力欄（.pd-amt）の値。0〜残りの未収入金の範囲に収める。
+// 入力欄のない行（内部消化のマイナス取引）は残額そのまま。
+function payAmountOfKey(key, full){
+  const el = Array.from(document.querySelectorAll('.pd-amt')).find(x => x.dataset.key === key);
+  if (!el) return full;
+  const n = parseInt(String(el.value).replace(/[^0-9]/g,''), 10);
+  if (isNaN(n)) return 0;
+  return Math.max(0, Math.min(n, full));
+}
+function getSelectedPayoutTotal(){
+  let sum = 0;
+  document.querySelectorAll('.pd-check:checked').forEach(el => {
+    sum += payAmountOfKey(el.value, parseInt(el.dataset.amt) || 0);
+  });
+  return sum;
+}
+function updatePayoutDiff(){
+  const box = document.getElementById('payout-diff-check');
+  const diffField = document.getElementById('pd-diff-handling-field');
+  const selectedTotal = getSelectedPayoutTotal();
+  const bank = num('pd-bank');
+  const fee = num('pd-fee');
+  if (!selectedTotal){ box.innerHTML=''; diffField.style.display='none'; return; }
+  const diff = selectedTotal - (bank + fee);
+  if (diff === 0){
+    box.innerHTML = '<span style="color:var(--accent)">選択した未収入金合計 ¥' + selectedTotal.toLocaleString() + ' と、銀行入金額＋振込手数料が一致しています ✓</span>';
+    diffField.style.display = 'none';
+    document.getElementById('pd-diff-handling').value = 'none';
+  } else {
+    diffField.style.display = '';
+    box.innerHTML = '<span style="color:#e66">選択した未収入金合計 ¥' + selectedTotal.toLocaleString() + ' に対して、差額 ¥' + diff.toLocaleString() + ' あります</span>';
+  }
+}
+
+function exportPayoutJournalCSV(){
+  const checks = Array.from(document.querySelectorAll('.pd-check:checked'));
+  if (!checks.length){ msgBox('payout-msg', '出金に含める案件を選択してください', 'err'); return; }
+  const payoutDate = v('pd-date');
+  const bank = num('pd-bank');
+  const fee = num('pd-fee');
+  const account = v('pd-account');
+  if (!payoutDate || !bank){ msgBox('payout-msg', '出金日・銀行入金額を入力してください', 'err'); return; }
+
+  const selectedKeys = new Set(checks.map(el => el.value));
+  // 今回消込する金額（payAmt）を各案件に持たせる。0円の案件は今回の対象から外す。
+  const selectedItems = pendingList.filter(p => selectedKeys.has(p.key)).map(p => {
+    const payAmt = p.source === 'internal' ? p.receivable : payAmountOfKey(p.key, p.receivable);
+    return Object.assign({}, p, { payAmt });
+  }).filter(p => p.source === 'internal' || p.payAmt > 0);
+  if (!selectedItems.length){ msgBox('payout-msg', '消込額が0円です。金額を入力してください', 'err'); return; }
+  const salesItems = selectedItems.filter(p => p.source !== 'internal');
+  const internalItems = selectedItems.filter(p => p.source === 'internal');
+  const receivableTotal = selectedItems.reduce((s,p)=>s+p.payAmt, 0); // 今回消込する金額の合計（内部消化のマイナス分は差し引き済み）
+
+  // 選んだ口座と、実際にその案件が入金されるはずの口座が食い違っていないか確認
+  // （例：メルカリ＝埼玉縣信用金庫のはずの案件が、ゆうちょ銀行の振込に混ざって選ばれている等）
+  const mismatched = salesItems.filter(p => p.account !== account);
+  if (mismatched.length){
+    const list = mismatched.map(p => '・' + p.item + '（本来：' + p.account + '）').join('\n');
+    if (!confirm('選んだ口座「' + account + '」と、案件の入金先が一致しないものが' + mismatched.length + '件あります。\n' + list + '\n\nこのまま続けますか？')) return;
+  }
+
+  const diffHandling = v('pd-diff-handling');
+  const diff = receivableTotal - (bank + fee); // 正：未収入金の方が多い（入金不足）／負：銀行入金の方が多い（過剰入金＝私物売却分など）
+
+  if (diff !== 0) {
+    if (diffHandling === 'none') {
+      msgBox('payout-msg', '未収入金合計と（銀行入金額＋振込手数料）が一致していません。上の「差額の扱い」で処理方法を選んでからやり直してください。', 'err');
+      return;
+    }
+    if (diffHandling === 'ignore') {
+      if (!confirm('差額を仕訳に含めず、貸借不一致のまま出力します。よろしいですか？\n未収入金合計：¥' + receivableTotal.toLocaleString() + '\n銀行入金額＋手数料：¥' + (bank+fee).toLocaleString())) return;
+    }
+  }
+
+  const no = 'PO' + payoutDate.replace(/-/g,'') + '-' + bank; // 伝票番号：同じ日の別の出金と重ならないよう入金額も付ける（同じ出金を出し直すと同じ番号になる）
+  const dateSlash = fmtDateSlash(payoutDate);
+  const header = ['[表題行]','日付','伝票No.','借方勘定科目','借方税区分','借方金額','貸方勘定科目','貸方税区分','貸方金額','摘要'];
+  const rows = [
+    ['[明細行]', dateSlash, no, account, '', bank, '', '', '', 'メルカリ・ヤフオク・ジモティ売上の振込入金（バイク・小物・書類 統合消込）'],
+  ];
+  if (fee > 0) rows.push(['[明細行]', dateSlash, no, '支払手数料', '課対仕入10%', fee, '', '', '', '振込手数料']);
+  rows.push(['[明細行]', dateSlash, no, '', '', '', '未収入金', '', receivableTotal, '未収入金の取り崩し']);
+  // 差額を事業主借／事業主貸として処理する場合、貸借を合わせるための調整行を追加する
+  if (diff !== 0 && diffHandling === 'owner') {
+    if (diff < 0) {
+      // 銀行入金の方が多い＝私物売却分など、事業と関係ないお金が混ざって多く入ってきた
+      rows.push(['[明細行]', dateSlash, no, '', '', '', '事業主借', '', Math.abs(diff), '私物売却など事業に関係ない入金（差額調整）']);
+    } else {
+      // 未収入金の方が多い＝選んだ案件の割に実際の入金が少ない
+      rows.push(['[明細行]', dateSlash, no, '事業主貸', '', diff, '', '', '', '差額調整（事業主貸）']);
+    }
+  }
+  // 内部消化（銀行を経由せず、メルカリ内でそのまま使った分）を、それぞれ1行ずつ追加
+  internalItems.forEach(p => {
+    const rec = p.raw;
+    const noI = 'PU' + rec.date.replace(/-/g,'');
+    const dateI = fmtDateSlash(rec.date);
+    if (rec.date >= '2026-10-01' && rec.date <= '2028-09-30') rec.tax = String(rec.tax).replace('控50', '控70');
+    rows.push(['[明細行]', dateI, noI, rec.account, rec.tax === '対象外' ? '' : rec.tax, rec.amount, '未収入金', '', rec.amount, rec.memo]);
+  });
+
+  // 「CSVは出さず、台帳の印だけ更新する」にチェックがある場合は、CSVを出力しない
+  // （すでにfreeeへ取り込み済みで、台帳側の出金済みの印だけを付け直したいとき用）
+  const noCsv = !!document.getElementById('pd-nocsv')?.checked;
+  if (!noCsv) downloadCSV(header, rows, '統合出金登録_freee用_' + payoutDate.replace(/-/g,'') + '.csv');
+
+  // 出金済への書き戻し
+  showLoad(true);
+  const writebacks = []; // 台帳（GAS）へ保存する案件：{ p, url, expect }
+  const docsAll = loadDocs();
+  salesItems.forEach(p => {
+    const remain = p.receivable - p.payAmt; // 今回消込しなかった残り（0なら全額消込）
+    if (p.source === 'docs'){
+      const rec = docsAll.find(d => String(d.id) === String(p.raw.id));
+      if (rec){
+        if (remain > 0){ rec.payoutBalance = remain; } // 一部消込：出金済にせず残高だけ更新
+        else { rec.payoutDone = true; rec.payoutDate = payoutDate; rec.payoutMethod = '銀行'; rec.payoutAccount = ''; rec.payoutBalance = null; }
+      }
+    } else {
+      const rec = Object.assign({}, p.raw);
+      const expect = remain > 0 ? '[残高:' + remain + ']' : '[出金済:1]'; // 保存後に台帳でこの印を確認する
+      if (remain > 0){
+        rec.memo = setMemoTag(rec.memo, '残高', String(remain)); // 一部消込：出金済にせず残高タグを書く
+      } else {
+        rec.memo = setMemoTag(rec.memo, '残高', null);
+        rec.memo = setMemoTag(rec.memo, '出金済', '1');
+        rec.memo = setMemoTag(rec.memo, '出金日', payoutDate);
+        rec.memo = setMemoTag(rec.memo, '出金方法', '銀行');
+      }
+      writebacks.push({ p, rec, expect });
+    }
+  });
+  saveDocs(docsAll);
+  if (internalItems.length){
+    const internalIds = new Set(internalItems.map(p => p.raw.id));
+    saveInternal(loadInternal().filter(d => !internalIds.has(d.id)));
+  }
+
+  writeBackAndVerify(writebacks).then(results => {
+    showLoad(false);
+    const bad = results.filter(r => r.verified === false || (r.verified === null && r.resp !== 'ok'));
+    const csvNote = noCsv ? '（CSVは出力していません）' : '（CSVを出力しました）';
+    const box = document.getElementById('payout-msg');
+    if (bad.length){
+      // 失敗は消えない表示にして、案件ごとに原因を出す
+      box.innerHTML = '<div class="msg err"><strong>台帳への反映に失敗した案件が' + bad.length + '件あります。</strong>' + csvNote +
+        '<br>もう一度CSVを出力しないでください（仕訳が二重になります）。この画面の内容を教えてください。<ul style="margin:6px 0 0 18px">' +
+        bad.map(r => '<li>' + escHtml(r.t.p.item) + '：保存の応答＝' + escHtml(r.resp) +
+          '／台帳の確認＝' + (r.verified === false ? '印が付いていません（台帳に同じ案件が' + (r.count||0) + '行）' : '確認できませんでした') + '</li>').join('') +
+        '</ul></div>';
+    } else {
+      const unverified = results.filter(r => r.verified === null).length;
+      box.innerHTML = '<div class="msg ok">' + selectedItems.length + '件を消込しました' + csvNote +
+        (writebacks.length && !unverified ? '。台帳への反映も確認しました。' : '。') + '</div>';
+    }
+    refreshPending();
+  });
+}
+
+function escHtml(s){
+  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+// 台帳へ1件保存して、応答の本文を返す。通信に失敗したら1回だけ送り直す（uidで上書きするので二重にはならない）。
+// バイク台帳はPOSTで送る：URLにデータを入れる方式だと、備考が長い記録はURLが長すぎて届かないため（index.htmlと同じ方式）。
+// 小物台帳は、GAS側がPOSTの1件保存に対応しているか未確認なので、これまでの方式のまま。
+async function saveRecordToGAS(source, rec){
+  const send = () => source === 'bike'
+    ? fetch(GAS_BIKE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'save', record: rec }) })
+    : fetch(GAS_PARTS + '?action=save&data=' + encodeURIComponent(JSON.stringify(rec)));
+  try {
+    return await (await send()).text();
+  } catch (e) {
+    await new Promise(resolve => setTimeout(resolve, 800));
+    return await (await send()).text();
+  }
+}
+
+// 台帳へ1件ずつ順番に保存し、保存後に台帳を読み直して印が付いているか確かめる。
+// 戻り値：案件ごとの { t（案件）, resp（保存の応答。'ok'なら成功）, verified（true/false/null=確認不能）, count（台帳内の同一uid行数） }
+async function writeBackAndVerify(tasks){
+  const results = [];
+  for (const t of tasks){
+    let resp = '';
+    try {
+      const txt = await saveRecordToGAS(t.p.source, t.rec);
+      try {
+        const j = JSON.parse(txt);
+        resp = j && j.status === 'ok' ? 'ok' : ('エラー応答：' + (j && j.message ? j.message : txt.slice(0, 80)));
+      } catch (e) {
+        resp = 'JSON以外の応答：' + txt.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0, 80);
+      }
+    } catch (e) {
+      resp = '通信失敗：' + e.message;
+    }
+    results.push({ t, resp, verified: null, count: 0 });
+  }
+  if (!tasks.length) return results;
+
+  const needBike = tasks.some(t => t.p.source === 'bike');
+  const needParts = tasks.some(t => t.p.source === 'parts');
+  const [bk, pt] = await Promise.allSettled([
+    needBike ? fetchGAS(GAS_BIKE) : Promise.resolve([]),
+    needParts ? fetchGAS(GAS_PARTS) : Promise.resolve([])
+  ]);
+  const latest = { bike: bk.status === 'fulfilled' ? bk.value : null, parts: pt.status === 'fulfilled' ? pt.value : null };
+  results.forEach(r => {
+    const list = latest[r.t.p.source];
+    if (!list) return; // 読み直せなかった＝確認不能
+    const matches = list.filter(e => String(e.uid) === String(r.t.p.raw.uid));
+    r.count = matches.length;
+    r.verified = matches.length > 0 && matches.every(e => String(e.memo || '').indexOf(r.t.expect) !== -1);
+  });
+  return results;
+}
+
+// ===== メルカリ内でそのまま仕入・費用に使った場合の消込（銀行を経由しない） =====
+// 税区分の初期候補：税込1万円未満は少額特例（2029/9/30まで）で「課対仕入」。
+// それ以外は個人からの仕入として経過措置の税区分（〜2026/9：控80、〜2028/9：控70、〜2030/9：控50）。
+function suggestPuTax(){
+  const account = v('pu-account');
+  if (account === '事業主貸') return '対象外';
+  if (account === '__custom') return null; // 自由入力科目は判断できないので変更しない
+  const date = v('pu-date') || todayISO();
+  const amount = parseInt(String(v('pu-amount')).replace(/[^0-9]/g, ''), 10) || 0;
+  const reduced = v('pu-tax').indexOf('8%') !== -1; // 軽減8%を選んでいる場合は8%のまま
+  const tail = reduced ? '8%（軽減）' : '10%';
+  if (amount > 0 && amount < 10000 && date <= '2029-09-30') return '課対仕入' + tail;
+  if (date <= '2026-09-30') return '課対仕入（控80）' + tail;
+  if (date <= '2028-09-30') return '課対仕入（控70）' + tail;
+  if (date <= '2030-09-30') return '課対仕入（控50）' + tail;
+  return null;
+}
+function togglePuCustom(){
+  const isCustom = v('pu-account') === '__custom';
+  document.getElementById('pu-custom-field').style.display = isCustom ? '' : 'none';
+  const suggested = suggestPuTax();
+  if (suggested) document.getElementById('pu-tax').value = suggested;
+}
+function getPuAccountName(){
+  const sel = v('pu-account');
+  if (sel === '__custom') return v('pu-account-custom').trim();
+  return sel;
+}
+function addInternalUseRecord(){
+  const date = v('pu-date');
+  const account = getPuAccountName();
+  const tax = v('pu-tax');
+  const amount = parseInt(String(v('pu-amount')).replace(/[^0-9]/g, ''), 10) || 0;
+  const memo = v('pu-memo').trim() || 'メルカリ売上金で購入（銀行を経由せず）';
+  if (!date){ msgBox('pu-msg', '使用日を入力してください', 'err'); return; }
+  if (!account){ msgBox('pu-msg', '勘定科目を選択（または自由入力）してください', 'err'); return; }
+  if (!amount){ msgBox('pu-msg', '金額を入力してください', 'err'); return; }
+
+  const data = loadInternal();
+  const id = data.length ? Math.max(...data.map(d=>d.id)) + 1 : 1;
+  data.push({ id, date, account, tax, amount, memo, exported:false });
+  saveInternal(data);
+
+  document.getElementById('pu-amount').value = '';
+  document.getElementById('pu-memo').value = '';
+  msgBox('pu-msg', '「1. 未出金の一覧」にマイナス取引として追加しました', 'ok');
+  refreshPending();
+}
+function deleteInternalUseRecord(id){
+  if (!confirm('このマイナス取引を削除しますか？')) return;
+  saveInternal(loadInternal().filter(d => d.id !== id));
+  refreshPending();
+}
+
+// ===== 現金化登録 =====
+function addCashRecord(){
+  const date = v('cash-date');
+  const amount = num('cash-amount');
+  const memo = v('cash-memo');
+  if (!date || !amount){ msgBox('cash-add-msg', '日付と金額を入力してください', 'err'); return; }
+  const data = loadCash();
+  const id = data.length ? Math.max(...data.map(d=>d.id)) + 1 : 1;
+  data.push({ id, date, amount, memo, exported:false });
+  saveCash(data);
+  document.getElementById('cash-amount').value = '';
+  document.getElementById('cash-memo').value = '';
+  msgBox('cash-add-msg', '登録しました', 'ok');
+  renderCashList();
+}
+function deleteCashRecord(id){
+  if (!confirm('この記録を削除しますか？')) return;
+  saveCash(loadCash().filter(d => d.id !== id));
+  renderCashList();
+}
+function renderCashList(){
+  const data = loadCash().sort((a,b)=> a.date < b.date ? 1 : -1);
+  const wrap = document.getElementById('cash-list');
+  if (!data.length){ wrap.innerHTML = '<p class="empty">まだ記録がありません</p>'; return; }
+  wrap.innerHTML = `
+    <table>
+      <thead><tr>
+        <th><input type="checkbox" checked onchange="document.querySelectorAll('.cash-check').forEach(el=>el.checked=this.checked)"></th>
+        <th>日付</th><th class="num">金額</th><th>備考</th><th>状態</th><th></th>
+      </tr></thead>
+      <tbody>
+        ${data.map(d => `
+          <tr>
+            <td><input type="checkbox" class="cash-check" value="${d.id}" ${d.exported ? '' : 'checked'}></td>
+            <td>${d.date}</td>
+            <td class="num">¥${d.amount.toLocaleString()}</td>
+            <td>${d.memo||''}</td>
+            <td>${d.exported ? '出力済' : '未出力'}</td>
+            <td><button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="deleteCashRecord(${d.id})">削除</button></td>
+          </tr>`).join('')}
+      </tbody>
+    </table>`;
+}
+function exportCashCSV(){
+  const checks = Array.from(document.querySelectorAll('.cash-check:checked'));
+  if (!checks.length){ msgBox('cash-export-msg', '出力する記録を選択してください', 'err'); return; }
+  const ids = checks.map(el => parseInt(el.value));
+  const data = loadCash();
+  const targets = data.filter(d => ids.includes(d.id));
+
+  const header = ['[表題行]','日付','伝票No.','借方勘定科目','借方税区分','借方金額','貸方勘定科目','貸方税区分','貸方金額','摘要'];
+  const rows = [];
+  const seq = {};
+  targets.forEach(d => {
+    const dateSlash = fmtDateSlash(d.date);
+    const base = d.date.replace(/-/g,'');
+    seq[base] = (seq[base]||0) + 1;
+    const no = base + String(seq[base]).padStart(2,'0');
+    rows.push(['[明細行]', dateSlash, no, '現金', '', d.amount, '普通預金', '', d.amount, d.memo || '現金化（ATM出金）']);
+  });
+
+  downloadCSV(header, rows, '現金化登録_freee用_' + todayISO().replace(/-/g,'') + '.csv');
+
+  data.forEach(d => { if (ids.includes(d.id)) d.exported = true; });
+  saveCash(data);
+  msgBox('cash-export-msg', targets.length + '件を出力し、出力済にしました', 'ok');
+  renderCashList();
+}
+
+// ===== 書類売上登録 =====
+function addDocRecord(){
+  const date = v('doc-date');
+  const price = num('doc-price');
+  const fee = num('doc-fee');
+  const shipping = num('doc-shipping');
+  const item = v('doc-item').trim();
+  const name = v('doc-name').trim();
+  if (!date || !price){ msgBox('doc-add-msg', '日付と金額を入力してください', 'err'); return; }
+  if (fee + shipping > price){ msgBox('doc-add-msg', '手数料＋送料が販売金額を超えています', 'err'); return; }
+  const data = loadDocs();
+  const id = data.length ? Math.max(...data.map(d=>d.id)) + 1 : 1;
+  data.push({ id, date, price, fee, shipping, item, name, payoutDone:false, payoutDate:'' });
+  saveDocs(data);
+  document.getElementById('doc-price').value = '300';
+  document.getElementById('doc-fee').value = '30';
+  document.getElementById('doc-shipping').value = '210';
+  document.getElementById('doc-item').value = '書類発送料';
+  document.getElementById('doc-name').value = 'メルカリ購入者様';
+  msgBox('doc-add-msg', '登録しました', 'ok');
+  renderDocList();
+}
+function deleteDocRecord(id){
+  if (!confirm('この記録を削除しますか？')) return;
+  saveDocs(loadDocs().filter(d => d.id !== id));
+  renderDocList();
+}
+function renderDocList(){
+  const data = loadDocs().sort((a,b)=> a.date < b.date ? 1 : -1);
+  const wrap = document.getElementById('doc-list');
+  if (!data.length){ wrap.innerHTML = '<p class="empty">まだ記録がありません</p>'; return; }
+  wrap.innerHTML = `
+    <table>
+      <thead><tr>
+        <th>日付</th><th>品名</th><th>売却先</th>
+        <th class="num">販売金額</th><th class="num">未収入金</th><th>状態</th><th></th>
+      </tr></thead>
+      <tbody>
+        ${data.map(d => `
+          <tr>
+            <td>${d.date}</td>
+            <td>${d.item||''}</td>
+            <td>${d.name||''}</td>
+            <td class="num">¥${d.price.toLocaleString()}</td>
+            <td class="num">¥${(d.price - (d.fee||0) - (d.shipping||0)).toLocaleString()}</td>
+            <td>${d.payoutDone ? '出金済（'+d.payoutDate+'）' : '未出金'}</td>
+            <td><button class="btn btn-secondary" style="padding:3px 8px;font-size:11px" onclick="deleteDocRecord(${d.id})">削除</button></td>
+          </tr>`).join('')}
+      </tbody>
+    </table>`;
+}
+function exportDocSalesJournalCSV(){
+  const data = loadDocs().filter(d => !d.payoutDone);
+  if (!data.length){ msgBox('doc-sales-msg', '対象データがありません（未出金の記録がありません）', 'err'); return; }
+  const header = ['[表題行]','日付','伝票No.','借方勘定科目','借方税区分','借方金額','貸方勘定科目','貸方税区分','貸方金額','取引先','摘要'];
+  const rows = [];
+  data.forEach(d => {
+    const dateSlash = fmtDateSlash(d.date);
+    const no = 'S' + String(d.id);
+    const item = d.item || '書類';
+    const fee = d.fee || 0;
+    const shipping = d.shipping || 0;
+    rows.push(['[明細行]', dateSlash, no, '未収入金', '', d.price, '売上高', '課税売上10%', d.price, d.name || '', '売却：' + item]);
+    if (fee > 0) rows.push(['[明細行]', dateSlash, no, '支払手数料', '課対仕入10%', fee, '未収入金', '', fee, d.name || '', '販売手数料：' + item]);
+    if (shipping > 0) rows.push(['[明細行]', dateSlash, no, '荷造運賃', '課対仕入10%', shipping, '未収入金', '', shipping, d.name || '', '送料・荷造り料金：' + item]);
+  });
+  downloadCSV(header, rows, '書類売上登録_freee用_' + todayISO().replace(/-/g,'') + '.csv');
+  msgBox('doc-sales-msg', data.length + '件のfreee用CSVを出力しました', 'ok');
+}
+
+// ===== データ管理 =====
+function parseCSV(text){
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n/).filter(l => l.length);
+  return lines.map(line => {
+    const cells = []; let cur = ''; let inQ = false;
+    for (let i=0; i<line.length; i++){
+      const c = line[i];
+      if (inQ){
+        if (c === '"'){ if (line[i+1] === '"'){ cur += '"'; i++; } else inQ = false; }
+        else cur += c;
+      } else {
+        if (c === '"') inQ = true;
+        else if (c === ','){ cells.push(cur); cur=''; }
+        else cur += c;
+      }
+    }
+    cells.push(cur);
+    return cells;
+  });
+}
+function importDocBackup(evt){
+  const file = evt.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const rows = parseCSV(reader.result);
+      const headerRow = rows[0];
+      const dataRows = rows.slice(1);
+      const idx = k => headerRow.indexOf(k);
+      const existing = loadDocs();
+      let nextId = existing.length ? Math.max(...existing.map(d=>d.id)) + 1 : 1;
+      let added = 0;
+      dataRows.forEach(cells => {
+        const rec = {
+          id: nextId++,
+          date: cells[idx('date')] || '',
+          item: cells[idx('item')] || '',
+          name: cells[idx('name')] || '',
+          price: parseInt(cells[idx('price')]) || 0,
+          fee: parseInt(cells[idx('fee')]) || 0,
+          shipping: parseInt(cells[idx('shipping')]) || 0,
+          payoutDone: cells[idx('payoutDone')] === 'true',
+          payoutDate: cells[idx('payoutDate')] || ''
+        };
+        if (!rec.date || !rec.price) return;
+        existing.push(rec);
+        added++;
+      });
+      saveDocs(existing);
+      msgBox('import-msg', added + '件を取り込みました', 'ok');
+      renderDocList();
+    } catch(e){
+      msgBox('import-msg', '取り込みに失敗しました：' + e.message, 'err');
+    }
+    evt.target.value = '';
+  };
+  reader.readAsText(file, 'UTF-8');
+}
+function exportDocBackupCSV(){
+  const data = loadDocs();
+  if (!data.length){ alert('データがありません'); return; }
+  const keys = ['id','date','item','name','price','fee','shipping','payoutDone','payoutDate'];
+  downloadCSV(keys, data.map(d => keys.map(k => d[k])), '書類売上_バックアップ_' + todayISO().replace(/-/g,'') + '.csv');
+}
+function exportCashBackupCSV(){
+  const data = loadCash();
+  if (!data.length){ alert('データがありません'); return; }
+  const keys = ['id','date','amount','memo','exported'];
+  downloadCSV(keys, data.map(d => keys.map(k => d[k])), '現金化_バックアップ_' + todayISO().replace(/-/g,'') + '.csv');
+}
+function clearAllLocal(){
+  if (!confirm('書類・現金化のローカルデータを全て削除します。よろしいですか？（GAS側のバイク・小物データは削除されません）')) return;
+  localStorage.removeItem(LS_DOCS);
+  localStorage.removeItem(LS_CASH);
+  localStorage.removeItem(LS_INTERNAL);
+  renderDocList(); renderCashList();
+  toast('削除しました', 'ok');
+}
+
+// ===== 初期化 =====
+document.getElementById('pd-date').value = todayISO();
+document.getElementById('pu-date').value = todayISO();
+document.getElementById('cash-date').value = todayISO();
+document.getElementById('doc-date').value = todayISO();
+renderDocList();
+renderCashList();
+</script>
+<div class="detail-overlay" id="detail-overlay" onclick="if(event.target===this) closeDetailModal()">
+  <div class="detail-box">
+    <h3 id="detail-title">取引の詳細</h3>
+    <div id="detail-content"></div>
+    <button type="button" class="btn btn-secondary detail-close" onclick="closeDetailModal()">閉じる</button>
+  </div>
+</div>
+
+</body>
+</html>
