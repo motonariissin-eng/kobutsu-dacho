@@ -101,7 +101,7 @@
     <p class="desc"><strong>メルカリ内で使った分がなければ、ここは使いません。</strong>「何月何日に、いくら分をメルカリ内で使った」という取引をここで登録すると、「1. 未出金の一覧」に<strong>マイナスの取引として追加</strong>されます。お金は銀行を経由していないので「普通預金」ではなく、仕入・費用の勘定科目に対して未収入金を直接取り崩す仕訳を作ります。</p>
     <div class="row2">
       <div class="field"><label>使用日（メルカリ内で購入した日） *</label><input type="date" id="pu-date" onchange="togglePuCustom()"></div>
-      <div class="field"><label>金額（円） *</label><input type="text" inputmode="numeric" id="pu-amount" placeholder="例：3000"></div>
+      <div class="field"><label>金額（円） *</label><input type="text" inputmode="numeric" id="pu-amount" placeholder="例：3000" oninput="togglePuCustom()"></div>
     </div>
     <div class="row2">
       <div class="field">
@@ -121,10 +121,10 @@
         <select id="pu-tax">
           <option value="課対仕入10%">課対仕入10%（適格＝インボイスあり）</option>
           <option value="課対仕入（控80）10%">課対仕入（控80）10%（個人から仕入・経過措置80%控除／〜2026/9）</option>
-          <option value="課対仕入（控50）10%">課対仕入（控50）10%（個人から仕入・経過措置50%控除／2026/10〜）</option>
+          <option value="課対仕入（控70）10%">課対仕入（控70）10%（個人から仕入・経過措置70%控除／2026/10〜2028/9）</option>
           <option value="課対仕入8%（軽減）">課対仕入8%（軽減）（適格＝インボイスあり）</option>
           <option value="課対仕入（控80）8%（軽減）">課対仕入（控80）8%（軽減）（個人から仕入・経過措置80%控除／〜2026/9）</option>
-          <option value="課対仕入（控50）8%（軽減）">課対仕入（控50）8%（軽減）（個人から仕入・経過措置50%控除／2026/10〜）</option>
+          <option value="課対仕入（控70）8%（軽減）">課対仕入（控70）8%（軽減）（個人から仕入・経過措置70%控除／2026/10〜2028/9）</option>
           <option value="対象外">対象外</option>
         </select>
       </div>
@@ -828,6 +828,7 @@ function exportPayoutJournalCSV(){
     const rec = p.raw;
     const noI = 'PU' + rec.date.replace(/-/g,'');
     const dateI = fmtDateSlash(rec.date);
+    if (rec.date >= '2026-10-01' && rec.date <= '2028-09-30') rec.tax = String(rec.tax).replace('控50', '控70');
     rows.push(['[明細行]', dateI, noI, rec.account, rec.tax === '対象外' ? '' : rec.tax, rec.amount, '未収入金', '', rec.amount, rec.memo]);
   });
 
@@ -946,16 +947,21 @@ async function writeBackAndVerify(tasks){
 }
 
 // ===== メルカリ内でそのまま仕入・費用に使った場合の消込（銀行を経由しない） =====
-// メルカリの出品者は基本的に「適格請求書発行事業者でない個人」のため、
-// 経過措置の税区分（控80／控50）をデフォルトにする。切り替わりの基準日は2026/10/1。
+// 税区分の初期候補：税込1万円未満は少額特例（2029/9/30まで）で「課対仕入」。
+// それ以外は個人からの仕入として経過措置の税区分（〜2026/9：控80、〜2028/9：控70、〜2030/9：控50）。
 function suggestPuTax(){
   const account = v('pu-account');
   if (account === '事業主貸') return '対象外';
   if (account === '__custom') return null; // 自由入力科目は判断できないので変更しない
-  const dateStr = v('pu-date');
-  const useDate = dateStr ? new Date(dateStr) : new Date();
-  const cutover = new Date('2026-10-01');
-  return useDate < cutover ? '課対仕入（控80）10%' : '課対仕入（控50）10%';
+  const date = v('pu-date') || todayISO();
+  const amount = parseInt(String(v('pu-amount')).replace(/[^0-9]/g, ''), 10) || 0;
+  const reduced = v('pu-tax').indexOf('8%') !== -1; // 軽減8%を選んでいる場合は8%のまま
+  const tail = reduced ? '8%（軽減）' : '10%';
+  if (amount > 0 && amount < 10000 && date <= '2029-09-30') return '課対仕入' + tail;
+  if (date <= '2026-09-30') return '課対仕入（控80）' + tail;
+  if (date <= '2028-09-30') return '課対仕入（控70）' + tail;
+  if (date <= '2030-09-30') return '課対仕入（控50）' + tail;
+  return null;
 }
 function togglePuCustom(){
   const isCustom = v('pu-account') === '__custom';
