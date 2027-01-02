@@ -98,8 +98,9 @@
   </div>
 
   <div class="card">
-    <h2>2. メルカリ内でそのまま仕入・費用に使った場合の消込（銀行を経由しない）</h2>
-    <p class="desc"><strong>メルカリ内で使った分がなければ、ここは使いません。</strong>「何月何日に、いくら分をメルカリ内で使った」という取引をここで登録すると、「1. 未出金の一覧」に<strong>マイナスの取引として追加</strong>されます。お金は銀行を経由していないので「普通預金」ではなく、仕入・費用の勘定科目に対して未収入金を直接取り崩す仕訳を作ります。</p>
+    <h2>2. 売らないものをメルカリ売上金で買った場合の消込（銀行を経由しない）</h2>
+    <p class="desc" style="border:2px solid var(--accent);border-radius:6px;padding:10px;color:var(--text);line-height:1.6">⚠️ <strong>ここは「売らないもの」専用です</strong>（工具・梱包資材など、仕事で使うもの）。<br><strong>売るために買ったものは、ここに入れず、小物台帳に登録してください。</strong>小物台帳で「まだfreeeに入っていない」を選ぶと、自動で「1. 未出金の一覧」に出ます。</p>
+    <p class="desc">ここで登録すると、「1. 未出金の一覧」にマイナスの取引として追加されます。</p>
     <div class="row2">
       <div class="field"><label>使用日（メルカリ内で購入した日） *</label><input type="date" id="pu-date" onchange="togglePuCustom()"></div>
       <div class="field"><label>金額（円） *</label><input type="text" inputmode="numeric" id="pu-amount" placeholder="例：3000" oninput="togglePuCustom()"></div>
@@ -108,7 +109,6 @@
       <div class="field">
         <label>使途の勘定科目 *</label>
         <select id="pu-account" onchange="togglePuCustom()">
-          <option value="仕入高">仕入高（転売目的の部品仕入）</option>
           <option value="消耗品費">消耗品費（自社使用の消耗品）</option>
           <option value="工具器具備品">工具器具備品</option>
           <option value="荷造運賃">荷造運賃</option>
@@ -479,7 +479,29 @@ function getUnifiedPendingList(){
   loadInternal().forEach(d => {
     list.push({ key:'internal|'+d.id, source:'internal', label:'内部消化', date:d.date, item:d.memo||d.account, name:'', receivable: -d.amount, account: d.account, raw:d });
   });
+  // 小物台帳のメルカリ仕入（「まだfreeeに入っていない」を選んだもの）を自動で追加
+  partsEntries.filter(isLinkedPurchase).forEach(d => {
+    const date = String(d.date).slice(0, 10);
+    const amount = parseInt(d.price) || 0;
+    const account = parseMemoTag(d.memo, '仕入区分') || '仕入高';
+    const item = (d.feature||'').replace(/\n/g,' ') || d.category || '';
+    list.push({ key:'pin|'+d.uid, source:'internal', label:'内部消化', date, item, name:'', receivable: -amount, account,
+      raw:{ id:'P'+d.uid, date, account, tax: purchaseTaxOf(date, amount), amount, memo:'仕入：' + item }, ledger:d });
+  });
   return list.sort((a,b)=> a.date < b.date ? -1 : 1);
+}
+function isLinkedPurchase(d){
+  return String(d.kubun||'').includes('受入') && (parseInt(d.price)||0) > 0
+    && parseMemoTag(d.memo,'支払方法') === '未収入金' && parseMemoTag(d.memo,'連動') === '1'
+    && !parseMemoTag(d.memo,'仕入仕訳済') && !parseMemoTag(d.memo,'内部消込');
+}
+// 税込1万円未満は少額特例、それ以外は経過措置
+function purchaseTaxOf(date, amount){
+  if (amount < 10000 && date <= '2029-09-30') return '課対仕入10%';
+  if (date <= '2026-09-30') return '課対仕入（控80）10%';
+  if (date <= '2028-09-30') return '課対仕入（控70）10%';
+  if (date <= '2030-09-30') return '課対仕入（控50）10%';
+  return '対象外';
 }
 
 // ===== 出金済の取り消し =====
@@ -495,6 +517,9 @@ function getUnifiedPaidList(){
   });
   loadDocs().filter(d => d.payoutDone).forEach(d => {
     list.push({ key:'docs|'+d.id, source:'docs', label:'書類', date:d.date, item:d.item||'書類', name:d.name||'', receivable: (parseInt(d.price)||0) - (parseInt(d.fee)||0) - (parseInt(d.shipping)||0), payoutDate: d.payoutDate||'', method: d.payoutMethod || '銀行', account: d.payoutAccount || '', raw:d });
+  });
+  partsEntries.filter(d => parseMemoTag(d.memo,'内部消込')).forEach(d => {
+    list.push({ key:'pin|'+d.uid, source:'parts', internalPurchase:true, label:'小物仕入', date:String(d.date).slice(0,10), item:(d.feature||'').replace(/\n/g,' '), name:d.name||'', receivable: parseInt(d.price)||0, payoutDate: parseMemoTag(d.memo,'内部消込'), method:'内部', account: parseMemoTag(d.memo,'仕入区分') || '仕入高', raw:d });
   });
   return list.sort((a,b)=> a.date < b.date ? -1 : 1);
 }
@@ -538,6 +563,11 @@ function revertPayout(){
     if (p.source === 'docs'){
       const rec = docsAll.find(d => String(d.id) === String(p.raw.id));
       if (rec){ rec.payoutDone = false; rec.payoutDate = ''; rec.payoutMethod = ''; rec.payoutAccount = ''; rec.payoutBalance = null; }
+    } else if (p.internalPurchase){
+      const rec = Object.assign({}, p.raw);
+      rec.memo = setMemoTag(rec.memo, '内部消込', null);
+      rec.memo = setMemoTag(rec.memo, '仕入仕訳済', null);
+      writebacks.push(saveRecordToGAS(p.source, rec).then(txt => JSON.parse(txt)));
     } else {
       const rec = Object.assign({}, p.raw);
       rec.memo = setMemoTag(rec.memo, '出金済', null);
@@ -594,7 +624,7 @@ function renderPendingList(){
               <td>${p.item}</td>
               <td>${p.account}</td>
               <td class="num" style="color:#e66">-¥${Math.abs(p.receivable).toLocaleString()}</td>
-              <td onclick="event.stopPropagation()"><button type="button" class="btn btn-secondary" style="font-size:12px;padding:4px 10px" onclick="deleteInternalUseRecord(${p.raw.id})">削除</button></td>
+              <td onclick="event.stopPropagation()">${p.ledger ? '<span style="font-size:11px;color:var(--text2)">小物台帳から</span>' : `<button type="button" class="btn btn-secondary" style="font-size:12px;padding:4px 10px" onclick="deleteInternalUseRecord(${p.raw.id})">削除</button>`}</td>
             </tr>`;
           }
           const total = p.source === 'docs' ? totalReceivableOfDoc(p.raw) : totalReceivableOf(p.raw);
@@ -865,6 +895,13 @@ function exportPayoutJournalCSV(){
       }
       writebacks.push({ p, rec, expect });
     }
+  });
+  // 小物台帳から連動した仕入にも「処理済み」の印を付ける
+  internalItems.filter(x => x.ledger).forEach(x => {
+    const rec = Object.assign({}, x.ledger);
+    rec.memo = setMemoTag(rec.memo, '仕入仕訳済', '1');
+    rec.memo = setMemoTag(rec.memo, '内部消込', payoutDate);
+    writebacks.push({ p:{ source:'parts', raw:x.ledger, item:x.item }, rec, expect:'[内部消込:' + payoutDate + ']' });
   });
   saveDocs(docsAll);
   if (internalItems.length){
