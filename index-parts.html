@@ -444,6 +444,14 @@
   </div>
 
   <div class="card">
+    <h2>📋 指定日時点の在庫一覧（棚卸用）</h2>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:8px">指定した日までに受け入れて、その日までに払出（紐付け）していないものをCSVにします。必ず現物と照らし合わせてください。台帳は変わりません。</p>
+    <div class="field"><label>基準日</label><input type="date" id="asof-date"></div>
+    <div class="btn-group"><button class="btn btn-primary" onclick="exportStockAsOf()">在庫一覧CSVを出力</button></div>
+    <div id="asof-result" style="font-size:13px;margin-top:10px;line-height:1.7"></div>
+  </div>
+
+  <div class="card">
     <h2>CSVエクスポート</h2>
     <div class="btn-group">
       <button class="btn btn-secondary" onclick="exportCSV('受入')">受入CSV</button>
@@ -2600,6 +2608,37 @@ function toast(msg, type) {
   el.textContent=msg; el.className='show'+(type?' '+type:'');
   clearTimeout(toastT); toastT=setTimeout(()=>{el.className=''},3000);
 }
+
+// ===== 指定日時点の在庫一覧（棚卸用） =====
+function stockAsOf(all, date) {
+  const day = r => String(r.date || '').slice(0, 10);
+  const outs = all.filter(r => isOutKubun(r.kubun) && day(r) <= date);
+  const linked = r => String(r.linkedInId ?? '').trim();
+  const used = new Set(outs.map(linked).filter(Boolean));
+  const stock = all.filter(r => isInKubun(r.kubun) && day(r) <= date && !used.has(String(r.id)))
+    .sort((a, b) => Number(a.id) - Number(b.id));
+  return { stock, unlinked: outs.filter(r => !linked(r)) };
+}
+function exportStockAsOf() {
+  const date = document.getElementById('asof-date').value;
+  if (!date) { toast('基準日を入力してください', 'err'); return; }
+  const { stock, unlinked } = stockAsOf(load(), date);
+  const total = stock.reduce((s, r) => s + (parseInt(r.price) || 0), 0);
+  document.getElementById('asof-result').innerHTML =
+    date + ' 時点：<strong>' + stock.length + '件 ／ ¥' + total.toLocaleString() + '</strong>' +
+    (unlinked.length ? '<br><span style="color:#e66">⚠️ 受入番号が紐付いていない払出が' + unlinked.length + '件あります。売れた物が在庫に残っているかもしれません。</span>' : '');
+  if (!stock.length) return;
+  const esc = x => '"' + String(x ?? '').replace(/"/g, '""') + '"';
+  const rows = [['受入番号','取引日','品目','品名・車台番号','数量','取得価格','現物確認']].concat(
+    stock.map(r => [r.id, String(r.date).slice(0, 10), r.category, String(r.feature || '').replace(/\n/g, ' '), r.qty, parseInt(r.price) || 0, '']));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(x => x.map(esc).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = (document.title.includes('部品') ? '部品' : 'バイク') + '在庫一覧_' + date.replace(/-/g, '') + '.csv';
+  a.click();
+}
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('asof-date').value = (new Date().getFullYear() - 1) + '-12-31';
+});
 </script>
 </body>
 </html>
