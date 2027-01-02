@@ -204,7 +204,16 @@
     </div>
     <div class="field" id="in-paymethod-custom-field" style="display:none"><label>支払方法名（自由入力）</label><input type="text" id="in-paymethod-custom" placeholder="例：法人カード"></div>
     <div class="field" id="in-account-custom-field" style="display:none"><label>勘定科目名（自由入力）</label><input type="text" id="in-account-custom" placeholder="例：車両部品費"></div>
-    <div id="in-paymethod-note" style="font-size:11px;color:var(--text2);margin-top:-4px;margin-bottom:10px"></div>
+    <div id="in-mercari-box" style="display:none;border:2px solid var(--accent);border-radius:6px;padding:10px;margin-bottom:10px">
+      <div style="font-size:12px;line-height:1.6;margin-bottom:8px">⚠️ <strong>メルカリの仕入は、統合の「未出金の一覧」に自動で出ます。</strong><br>統合の「2.」には入れないでください（二重になります）。<br>すでにfreeeに入っている分は「もうfreeeに入っている」を選んでください。</div>
+      <div class="field" style="margin-bottom:0"><label>freeeへの反映 *</label>
+        <select id="in-freee">
+          <option value="">選んでください</option>
+          <option value="link">まだfreeeに入っていない（統合に連動する）</option>
+          <option value="done">もうfreeeに入っている（連動しない）</option>
+        </select>
+      </div>
+    </div>
 
     <div class="field">
       <label>相手方クイック入力</label>
@@ -421,7 +430,7 @@
 
   <div class="card">
     <h2>CSV　仕入登録用（買うごと）</h2>
-    <p style="font-size:12px;color:var(--text2);margin-bottom:8px">受入（買受）データから、1件ごとに「勘定科目／支払方法」の仕訳（振替伝票）を出力します。freeeの［取引入力］→［振替伝票］→［インポート］→［他社会計ソフトインポート］で取り込んでください。「取引」への別入力は不要です。支払方法を「メルカリ残高」で登録した受入は、銀行を経由していないため、このCSVには含めません（統合出金消込ツールで処理してください）。取得価格0円（無償譲受等）の受入も対象外です。</p>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:8px">受入（買受）データから、1件ごとに「勘定科目／支払方法」の仕訳（振替伝票）を出力します。freeeの［取引入力］→［振替伝票］→［インポート］→［他社会計ソフトインポート］で取り込んでください。「取引」への別入力は不要です。支払方法を「メルカリ残高」で登録した受入は、銀行を経由していないため、このCSVには含めません（「まだfreeeに入っていない」を選んだ分は、統合出金消込ツールに自動で出ます）。取得価格0円（無償譲受等）の受入も対象外です。</p>
     <div class="row2">
       <div class="field"><label>期間（開始・任意）</label><input type="date" id="purchase-from"></div>
       <div class="field"><label>期間（終了・任意）</label><input type="date" id="purchase-to"></div>
@@ -635,10 +644,7 @@ function purchaseCleanMemo(memo){
 function toggleInCustomFields(){
   document.getElementById('in-paymethod-custom-field').style.display = (v('in-paymethod') === '__custom') ? '' : 'none';
   document.getElementById('in-account-custom-field').style.display = (v('in-account') === '__custom') ? '' : 'none';
-  const note = document.getElementById('in-paymethod-note');
-  note.textContent = (v('in-paymethod') === '未収入金')
-    ? '※freeeへの反映は「統合出金消込ツール」の「3. メルカリ内でそのまま仕入・費用に使った場合の消込」で行ってください（下のCSV出力対象からは自動で除外されます）'
-    : '';
+  document.getElementById('in-mercari-box').style.display = (v('in-paymethod') === '未収入金') ? '' : 'none';
 }
 function getInPayMethod(){
   return v('in-paymethod') === '__custom' ? (v('in-paymethod-custom').trim() || 'その他') : v('in-paymethod');
@@ -704,12 +710,39 @@ function submitInCore() {
     toast('必須項目（日付・種別・車名・相手方）を入力してください', 'err'); return;
   }
 
+  // メルカリ仕入：freeeへの反映方法を印にする
+  const isMercari = payMethod === '未収入金' && (parseInt(rec.price) || 0) > 0;
+  const choice = v('in-freee');
+  const exported = !!parseMemoTag(rec.memo, '内部消込'); // 統合で処理済み
+  if (isMercari && !choice && !exported) { toast('「freeeへの反映」を選んでください', 'err'); return; }
+  function applyFreeeChoice() {
+    rec.memo = setMemoTag(rec.memo, '連動', null);
+    if (parseMemoTag(rec.memo, '内部消込')) { rec.memo = setMemoTag(rec.memo, '連動', '1'); return; } // 処理済みは連動の印を残す
+    if (!isMercari) return;
+    if (choice === 'link') {
+      rec.memo = setMemoTag(rec.memo, '仕入仕訳済', null);
+      rec.memo = setMemoTag(rec.memo, '連動', '1');
+    } else {
+      rec.memo = setMemoTag(rec.memo, '仕入仕訳済', '1');
+    }
+  }
+
   if (isEditing) {
     if (!existing) { toast('編集対象が見つかりません（削除された可能性があります）', 'err'); editMode = null; editUID = null; return; }
     const all = load();
     const idx = all.findIndex(r => String(r.uid) === String(editUID));
     if (idx < 0) { toast('編集対象が見つかりません', 'err'); return; }
 
+    // 統合が付けた印を消さないように、保存前にGASの最新を確認する
+    const latest = Object.assign({}, existing);
+    gasPending++;
+    showLoad(true, 'GASの最新状態を確認中...');
+    mergeLatestTags([latest]).then(function() {
+      gasPending--;
+      ['内部消込', '仕入仕訳済'].forEach(function(tag) {
+        rec.memo = setMemoTag(rec.memo, tag, parseMemoTag(latest.memo, tag) || null);
+      });
+      applyFreeeChoice();
     gasPost(rec, function(res) {
       if (res.status === 'ok') {
         all[idx] = rec;
@@ -722,9 +755,15 @@ function submitInCore() {
         toast('GASへの反映に失敗しました（ローカルは未変更）: ' + (res.message||'不明'), 'err');
       }
     });
+    }, function() {
+      gasPending--;
+      showLoad(false);
+      toast('GASの最新状態が確認できないため、保存を中止しました', 'err');
+    });
     return;
   }
 
+  applyFreeeChoice();
   gasPost(rec, function(res) {
     if (res.status === 'ok') {
       const all = load(); all.push(rec); save(all);
@@ -929,7 +968,7 @@ function pushAllToGAS() {
       const gasData = (res && Array.isArray(res.entries)) ? res.entries : [];
       const mergedCount = mergePayoutTagsFromGAS(data, gasData);
       if (mergedCount) save(data); // マージ結果はローカルにも反映しておく
-      // まずPOSTで全件を1リクエストにまとめて送る（高速）。失敗したら従来の分割送信にフォールバックする。
+      // まずPOSTで全件を1リクエストにまとめて送る。
       sendAllViaPost(data, mergedCount);
     })
     .catch(() => {
@@ -967,121 +1006,48 @@ function mergePayoutTagsFromGAS(localData, gasData) {
       const gv = parseMemoTag(gasRec.memo, tag);
       if (gv && !parseMemoTag(rec.memo, tag)) { rec.memo = setMemoTag(rec.memo, tag, gv); changed = true; }
     });
+    // 内部消込：統合出金消込ツールだけが付ける・外す印。取り消された時は仕入仕訳済も外す
+    const gi = parseMemoTag(gasRec.memo, '内部消込');
+    const li = parseMemoTag(rec.memo, '内部消込');
+    if (gi !== li) {
+      rec.memo = setMemoTag(rec.memo, '内部消込', gi || null);
+      if (!gi) rec.memo = setMemoTag(rec.memo, '仕入仕訳済', parseMemoTag(gasRec.memo, '仕入仕訳済') || null);
+      changed = true;
+    }
     if (changed) mergedCount++;
   });
   return mergedCount;
 }
 
-// ===== 全件をPOSTで1リクエストにまとめて送る（高速版・本命ルート） =====
-// GAS側の doPost が action=saveAll に対応していればこれだけで完了する。
-// GAS未対応（旧デプロイ）やネットワークエラーの場合は、従来の分割送信（startPushBatches）にフォールバックする。
+// ===== 全件をPOSTで1リクエストにまとめて送る =====
 function sendAllViaPost(data, mergedCount) {
   const mergedNote = mergedCount ? '（出金済タグ等を' + mergedCount + '件補正）' : '';
   showLoad(true, 'GASへ一括送信中...(' + data.length + '件)');
   setSyncBox('GASへ一括送信中...(' + data.length + '件)' + mergedNote, 'loading');
 
   const controller = new AbortController();
-  // 全件まとめて送るため、件数が多い場合を考慮して分割送信より長めのタイムアウトにする
   const timer = setTimeout(() => controller.abort(), 60000);
 
   fetch(GAS, {
     method: 'POST',
     signal: controller.signal,
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // Apps ScriptのdoPostで単純リクエストとして受けるための指定
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action: 'saveAll', records: data })
   })
     .then(r => r.json())
     .then(res => {
       clearTimeout(timer);
-      if (res && res.status === 'ok') {
-        showLoad(false);
-        setSyncBox('アップロード完了 ' + data.length + '件' + mergedNote + '（' + new Date().toLocaleString('ja-JP') + '）', 'ok');
-        toast('GASへ' + data.length + '件アップロードしました' + mergedNote, 'ok');
-      } else {
-        console.warn('POST一括送信が失敗レスポンスを返したため、従来方式（分割送信）にフォールバックします:', res);
-        startPushBatches(data, mergedCount);
-      }
-    })
-    .catch(err => {
-      clearTimeout(timer);
-      console.warn('POST一括送信に失敗したため、従来方式（分割送信）にフォールバックします:', err);
-      startPushBatches(data, mergedCount);
-    });
-}
-
-function startPushBatches(data, mergedCount) {
-  // 日本語が多いとURLエンコードで膨らみ、件数固定だとURLが長すぎて
-  // 送信に失敗することがあるため、エンコード後の文字数を基準に動的分割する。
-  const MAX_URL_CHARS = 1800;
-  const batches = [];
-  let current = [];
-  let currentLen = 0;
-  data.forEach(rec => {
-    const encLen = encodeURIComponent(JSON.stringify(rec)).length;
-    if (current.length && currentLen + encLen > MAX_URL_CHARS) {
-      batches.push(current);
-      current = [];
-      currentLen = 0;
-    }
-    current.push(rec);
-    currentLen += encLen;
-  });
-  if (current.length) batches.push(current);
-
-  const mergedNote = mergedCount ? '（出金済タグ等を' + mergedCount + '件補正）' : '';
-  showLoad(true, 'アップロード中... (0/' + batches.length + ')');
-  setSyncBox('アップロード中... (0/' + batches.length + ')' + mergedNote, 'loading');
-
-  let idx = 0;
-  let retryCount = 0;
-  function sendNext() {
-    if (idx >= batches.length) {
+      if (!res || res.status !== 'ok') throw new Error((res && res.message) || '不明');
       showLoad(false);
       setSyncBox('アップロード完了 ' + data.length + '件' + mergedNote + '（' + new Date().toLocaleString('ja-JP') + '）', 'ok');
       toast('GASへ' + data.length + '件アップロードしました' + mergedNote, 'ok');
-      return;
-    }
-    const isFirst = idx === 0;
-    const batch = batches[idx];
-    const action = isFirst ? 'saveAllStart' : 'saveAllAppend';
-    const url = GAS + '?action=' + action + '&data=' + encodeURIComponent(JSON.stringify(batch));
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-
-    fetch(url, { signal: controller.signal })
-      .then(r => r.json())
-      .then(res => {
-        clearTimeout(timer);
-        if (res && res.status === 'ok') {
-          idx++; retryCount = 0;
-          showLoad(true, 'アップロード中... (' + idx + '/' + batches.length + ')');
-          setSyncBox('アップロード中... (' + idx + '/' + batches.length + ')' + mergedNote, 'loading');
-          sendNext();
-        } else {
-          showLoad(false);
-          setSyncBox('アップロード失敗（バッチ' + (idx+1) + '）: ' + (res?.message || JSON.stringify(res)), 'err');
-          toast('アップロード失敗', 'err');
-        }
-      })
-      .catch(err => {
-        clearTimeout(timer);
-        handleFailure(err && err.name === 'AbortError' ? 'タイムアウト' : '接続エラー');
-      });
-
-    function handleFailure(label) {
-      if (retryCount < 2) {
-        retryCount++;
-        showLoad(true, '再試行中... (バッチ' + (idx+1) + ', ' + retryCount + '回目)');
-        setSyncBox('再試行中... (バッチ' + (idx+1) + ', ' + retryCount + '回目／' + label + ')', 'loading');
-        setTimeout(sendNext, 800);
-      } else {
-        showLoad(false);
-        setSyncBox(label + '（バッチ' + (idx+1) + '／' + batch.length + '件、' + retryCount + '回再試行）。件数をさらに減らすか、通信環境を確認してください。', 'err');
-      }
-    }
-  }
-  sendNext();
+    })
+    .catch(err => {
+      clearTimeout(timer);
+      showLoad(false);
+      setSyncBox('アップロード失敗：' + err.message + '。通信環境を確認して、もう一度送信してください。', 'err');
+      toast('アップロード失敗', 'err');
+    });
 }
 
 // ===== JSONP送信 =====
@@ -1186,12 +1152,9 @@ function syncFromGAS() {
                 local.push(row); added++;
                 localUIDs.add(u); // GAS側に同一uidの行が複数あっても二重追加しない
               } else {
-                // 既にローカルにある行：GAS側にだけ出力済みフラグがあれば取り込む（他の端末で出力した分）
+                // 既にローカルにある行：GAS側の印（出力済み・内部消込など）を取り込む
                 const lr = localByUid.get(u);
-                if (lr) ['売上仕訳済', '仕入仕訳済'].forEach(tag => {
-                  const gv = parseMemoTag(row.memo, tag);
-                  if (gv && !parseMemoTag(lr.memo, tag)) lr.memo = setMemoTag(lr.memo, tag, gv);
-                });
+                if (lr) mergePayoutTagsFromGAS([lr], [row]);
               }
             } catch (e) {
               errors.push('行' + i + '(uid=' + row.uid + '): ' + e.message);
@@ -1487,7 +1450,8 @@ function editEntry() {
     document.getElementById('in-name').value = d.name || '';
     document.getElementById('in-address').value = d.address || '';
     document.getElementById('in-job').value = d.job || '';
-    document.getElementById('in-memo').value = purchaseCleanMemo(d.memo);
+    document.getElementById('in-memo').value = setMemoTag(purchaseCleanMemo(d.memo), '連動', null);
+    document.getElementById('in-freee').value = parseMemoTag(d.memo, '連動') ? 'link' : (parseMemoTag(d.memo, '仕入仕訳済') ? 'done' : '');
     setSelectOrCustom('in-paymethod', 'in-paymethod-custom-field', 'in-paymethod-custom', purchasePayMethodOf(d), ['現金','普通預金','NICOSカード','未収入金']);
     setSelectOrCustom('in-account', 'in-account-custom-field', 'in-account-custom', purchaseAccountOf(d), ['仕入高','消耗品費','工具器具備品']);
     toggleInCustomFields();
@@ -1659,7 +1623,7 @@ document.addEventListener('DOMContentLoaded', function() {
 function v(id) { return (document.getElementById(id)?.value||'').trim(); }
 
 function clearIn() {
-  ['in-category','in-maker','in-model','in-frame','in-age','in-price','in-age2','in-idMethod','in-idNo','in-name','in-address','in-job','in-memo','in-paymethod-custom','in-account-custom']
+  ['in-category','in-maker','in-model','in-frame','in-age','in-price','in-age2','in-idMethod','in-idNo','in-name','in-address','in-job','in-memo','in-freee','in-paymethod-custom','in-account-custom']
     .forEach(id => { const el=document.getElementById(id); if(el) el.value=''; });
   document.getElementById('in-qty').value='1';
   document.getElementById('in-date').value = todayISO();
@@ -2541,7 +2505,7 @@ function previewPurchaseJournal() {
   let skippedNote = '';
   if (skipped.length) {
     const skippedSum = skipped.reduce((s, d) => s + (parseInt(d.price) || 0), 0);
-    skippedNote = '<p style="font-size:12px;color:var(--accent);margin-top:8px">※支払方法が「メルカリ残高」の受入が' + skipped.length + '件（合計¥' + skippedSum.toLocaleString() + '）あります。このCSVには含まれません。「統合出金消込ツール」の「3. メルカリ内でそのまま仕入・費用に使った場合の消込」で処理してください。</p>';
+    skippedNote = '<p style="font-size:12px;color:var(--accent);margin-top:8px">※支払方法が「メルカリ残高」の受入が' + skipped.length + '件（合計¥' + skippedSum.toLocaleString() + '）あります。このCSVには含まれません。まだfreeeに入っていない分は「統合出金消込ツール」の「1. 未出金の一覧」に自動で出ます。</p>';
   }
 
   wrap.innerHTML = `
